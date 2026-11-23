@@ -1,12 +1,14 @@
 #ifndef COLLAGE_ELEMENT_H
 #define COLLAGE_ELEMENT_H
 
-// element/element.h — Property, GraphicsComponent and ElementNode.
-//
-// Absolute Rendering & Event Bound Law: every element has two geometric bounds:
-// eventBound (resolved layout/hit rectangle; filters never alter it) and
-// absoluteBound (conservative world-space AABB enclosing own and descendant
-// paint after shadow/blur/filter expansion).
+/**
+ * element/element.h, Property, GraphicsComponent and ElementNode.
+ *
+ * Absolute Rendering & Event Bound Law: every element has two geometric bounds:
+ * eventBound (resolved layout/hit rectangle; filters never alter it) and
+ * absoluteBound (conservative world-space AABB enclosing own and descendant
+ * paint after shadow/blur/filter expansion).
+ */
 
 #include "rect/rect.h"
 
@@ -44,6 +46,7 @@ typedef struct ElementNode {
 _Static_assert(sizeof(ElementNode) == 128, "ElementNode obeys 32-byte multiple (128B)");
 
 ElementNode ElementNode_1(Rect rect);
+#define ElementNode(...) CONSTRUCTOR_DISPATCH(ElementNode, __VA_ARGS__)
 Rect ElementNode_eventBound(const ElementNode *self, Rect parentWorld);
 Rect ElementNode_absoluteBound(const ElementNode *self, Rect parentWorld);
 
