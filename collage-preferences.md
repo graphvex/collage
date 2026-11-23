@@ -1,4 +1,4 @@
-# collage — Repo-Local Living Preferences
+# collage, Repo-Local Living Preferences
 
 ## Constitution Link
 
@@ -6,7 +6,7 @@ gist.md (`../../../../metadata/gists/preferences/gist.md`) is the compressed law
 
 ## Tier and Ownership
 
-**Tier:** `core` — the rect-first, forward-rendered compositor. Repo `graphvex/collage`, checked out at `graphvex/compositor/`; the public class prefix stays `Compositor*`.
+**Tier:** `core`, the rect-first, forward-rendered compositor. Repo `graphvex/collage`, checked out at `graphvex/compositor/`; the public class prefix stays `Compositor*`.
 **Owns:** `lang/` graphics vocabulary, `paint/`, `text/`, the element tree, sources, groups, filters, composition, damage, scheduling, presentation.
 **Does not own:** GPU objects or drivers (graphvex), scenes (meld), widgets/input/layout policy (darling).
 Includes point down only; never meld, darling, hotcwap or driver headers. Scene images arrive as graphvex `Image`s.
@@ -48,7 +48,7 @@ Includes point down only; never meld, darling, hotcwap or driver headers. Scene 
 
 ### Absolute Rendering & Event Bound Law
 
-* Each element has two public bounds — event bound (resolved layout/hit rect; filters never alter it) and absolute bound (conservative world-space AABB of paint after effects, child clips and ordered filters).
+* Each element has two public bounds, event bound (resolved layout/hit rect; filters never alter it) and absolute bound (conservative world-space AABB of paint after effects, child clips and ordered filters).
 * Unknown support requires conservative full-group fallback or explicit rejection, never an invented margin.
 * Targets keep their world origin; expanded allocations translate coordinates only, never stretching results back into event rects.
 * Movement, removal, filters and descendant changes invalidate old and new absolute support; backdrop reads add rendering dependencies.
@@ -71,11 +71,11 @@ Includes point down only; never meld, darling, hotcwap or driver headers. Scene 
 
 ## Repo-Local Extensions
 
-* None — no managed exceptions to universal laws.
+* None, no managed exceptions to universal laws.
 
 ## Readiness Cross-Reference
 
 * Feature readiness: collage readiness gist.
 * Open blockers: ecosystem blockers gist.
-* Proof lawbook: `tests/test-preferences.md` — `./tools/prefs test "<title>"`.
-* Evidence ledger: `metadata/gists/test-checklist.md` — `python3 tools/test_checklist.py check`.
+* Proof lawbook: `tests/test-preferences.md`, `./tools/prefs test "<title>"`.
+* Evidence ledger: `metadata/gists/test-checklist.md`, `python3 tools/test_checklist.py check`.

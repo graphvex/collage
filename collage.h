@@ -1,18 +1,20 @@
 #ifndef COLLAGE_H
 #define COLLAGE_H
 
-// collage.h — the one include door of the collage rect-first forward compositor.
-//
-// Checked out at `graphvex/compositor/`; public class prefix stays `Compositor*`.
-// Tier: core. Owns rect-first forward composition, graphics language vocabulary,
-// paint/shape coverage, SDF text, elements, sources (including SceneSource),
-// isolated groups, ordered filter stacks, damage, independent scheduling, and
-// presentation. Never includes meld, darling, hotcwap or driver headers.
+/**
+ * collage.h, the one include door of the collage rect-first forward compositor.
+ *
+ * Checked out at `graphvex/compositor/`; public class prefix stays `Compositor*`.
+ * Tier: core. Owns rect-first forward composition, graphics language vocabulary,
+ * paint/shape coverage, SDF text, elements, sources (including SceneSource),
+ * isolated groups, ordered filter stacks, damage, independent scheduling, and
+ * presentation. Never includes meld, darling, hotcwap or driver headers.
+ */
 
 #include "vex.h"
 #include "graphvex.h"
 
-// One Type Registry Law: collage owns 0x0140 - 0x017F.
+/** One Type Registry Law: collage owns 0x0140 - 0x017F. */
 #define ID_COLLAGE_RECT               0x0140u
 #define ID_COLLAGE_PROPERTY           0x0141u
 #define ID_COLLAGE_GRAPHICS_COMPONENT 0x0142u
