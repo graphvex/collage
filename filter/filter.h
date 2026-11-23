@@ -1,10 +1,12 @@
 #ifndef COLLAGE_FILTER_H
 #define COLLAGE_FILTER_H
 
-// filter/filter.h — FilterToken (ID16 | payload48) and ordered FilterStack.
-//
-// Ordered Filter & Scatter Composition Law: filter tokens pack a 16-bit ID in
-// bits 63..48 and a 48-bit payload in bits 47..0; stacks execute left-to-right.
+/**
+ * filter/filter.h, FilterToken (ID16 | payload48) and ordered FilterStack.
+ *
+ * Ordered Filter & Scatter Composition Law: filter tokens pack a 16-bit ID in
+ * bits 63..48 and a 48-bit payload in bits 47..0; stacks execute left-to-right.
+ */
 
 #include "vex.h"
 
