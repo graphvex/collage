@@ -1,10 +1,12 @@
 #ifndef COLLAGE_SOURCE_H
 #define COLLAGE_SOURCE_H
 
-// source/source.h — rect sources (Solid, Image, Glyph, Vector, SceneSource).
-//
-// SceneSource consumes the newest completed scene Image (e.g. from meld) as an
-// ordinary rect at the panel's eventBound without collage including meld.
+/**
+ * source/source.h, rect sources (Solid, Image, Glyph, Vector, SceneSource).
+ *
+ * SceneSource consumes the newest completed scene Image (e.g. from meld) as an
+ * ordinary rect at the panel's eventBound without collage including meld.
+ */
 
 #include "rect/rect.h"
 #include "graphvex.h"
@@ -22,7 +24,7 @@ typedef enum SourceKind {
 ;;CLASSNAME("SceneSource")
 
 typedef struct SceneSource {
-    const Image *sceneImage;
+    const GraphicsImage *sceneImage;
     u64 sceneVersion;
     Rect eventRect;
     u64 _pad[2];
@@ -30,6 +32,7 @@ typedef struct SceneSource {
 
 _Static_assert(sizeof(SceneSource) == 64, "SceneSource obeys 32-byte multiple (64B)");
 
-SceneSource SceneSource_3(const Image *sceneImage, u64 sceneVersion, Rect eventRect);
+SceneSource SceneSource_3(const GraphicsImage *sceneImage, u64 sceneVersion, Rect eventRect);
+#define SceneSource(...) CONSTRUCTOR_DISPATCH(SceneSource, __VA_ARGS__)
 
 #endif

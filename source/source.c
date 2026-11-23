@@ -1,12 +1,26 @@
-// source/source.c — SceneSource construction and rect fit.
+/** source/source.c, SceneSource construction and rect fit. */
 
 #include "vex.h"
 #include "source/source.h"
 
-;;OVERVIEW
 ;;DEFINITION
+/**
+ * SceneSource descriptor binding a published GraphicsImage and its monotonic
+ * sceneVersion to a compositor event rectangle.
+ */
+;;OVERVIEW
+/**
+ * ============================================================================
+ * CLASS: SceneSource (compositor/source/source.c)
+ * ============================================================================
+ * Lightweight value descriptor referencing a rendered scene image.
+ *
+ * FUNCTION REGISTRY:
+ *   - SceneSource_3(sceneImage, sceneVersion, eventRect)
+ * ============================================================================
+ */
 
-SceneSource SceneSource_3(const Image *sceneImage, u64 sceneVersion, Rect eventRect) {
+SceneSource SceneSource_3(const GraphicsImage *sceneImage, u64 sceneVersion, Rect eventRect) {
     return (SceneSource){
         .sceneImage = sceneImage,
         .sceneVersion = sceneVersion,
