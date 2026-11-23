@@ -1,7 +1,7 @@
 #ifndef COLLAGE_RECT_H
 #define COLLAGE_RECT_H
 
-// rect/rect.h — Rect, RectI, CornerRadius and PixelMapping (Rect-First Law).
+/** rect/rect.h, Rect, RectI, CornerRadius and PixelMapping (Rect-First Law). */
 
 #include "vex.h"
 
@@ -57,6 +57,11 @@ typedef struct CornerRadius {
 
 _Static_assert(sizeof(CornerRadius) == 32, "CornerRadius obeys 32-byte floor");
 
+CornerRadius CornerRadius_0();
+CornerRadius CornerRadius_1(f32 radius);
+CornerRadius CornerRadius_4(f32 topLeft, f32 topRight, f32 bottomRight, f32 bottomLeft);
+#define CornerRadius(...) CONSTRUCTOR_DISPATCH(CornerRadius, __VA_ARGS__)
+
 ;;CLASSNAME("PixelMapping")
 
 typedef struct PixelMapping {
@@ -67,6 +72,7 @@ typedef struct PixelMapping {
 _Static_assert(sizeof(PixelMapping) == 32, "PixelMapping obeys 32-byte floor");
 
 PixelMapping PixelMapping_1(f32 backingScaleFactor);
+#define PixelMapping(...) CONSTRUCTOR_DISPATCH(PixelMapping, __VA_ARGS__)
 RectI PixelMapping_toNativeRectI(const PixelMapping *self, Rect logicalRect);
 
 #endif
