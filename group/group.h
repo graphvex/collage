@@ -1,7 +1,7 @@
 #ifndef COLLAGE_GROUP_H
 #define COLLAGE_GROUP_H
 
-// group/group.h — isolated composition Group at integer world origin.
+/** group/group.h, isolated composition Group at integer world origin. */
 
 #include "rect/rect.h"
 
