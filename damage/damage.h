@@ -1,7 +1,7 @@
 #ifndef COLLAGE_DAMAGE_H
 #define COLLAGE_DAMAGE_H
 
-// damage/damage.h — DamageRegion (union of old and new absolute bounds).
+/** damage/damage.h, DamageRegion (union of old and new absolute bounds). */
 
 #include "rect/rect.h"
 
