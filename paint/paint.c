@@ -180,9 +180,14 @@ static RectPrim rectWithClip(RectPrim p, Rect clip) {
     return p;
 }
 
-bool RectBatch_pushRect(RectBatch *batch, Rect bounds, CornerRadius radius,
-                        u32 fillRGBA, u32 borderRGBA, f32 borderWidth, Rect clip) {
-    RectPrim p = { 0 };
+bool RectBatch_pushRectTransform(RectBatch *batch, Rect bounds, CornerRadius radius,
+                                 u32 fillRGBA, u32 borderRGBA,
+                                 f32 borderTop, f32 borderRight,
+                                 f32 borderBottom, f32 borderLeft,
+                                 f32 rotXRad, f32 rotYRad, f32 rotZRad,
+                                 f32 perspective, f32 pivotX, f32 pivotY, Rect clip) {
+    RectPrim p;
+    memset(&p, 0, sizeof(RectPrim));
     p.x = bounds.x;
     p.y = bounds.y;
     p.width = bounds.width;
@@ -193,15 +198,61 @@ bool RectBatch_pushRect(RectBatch *batch, Rect bounds, CornerRadius radius,
     p.radiusBL = radius.bottomLeft;
     p.fillRGBA = fillRGBA;
     p.borderRGBA = borderRGBA;
-    p.borderWidth = borderWidth;
+    f32 bt = borderTop > 0.0f ? borderTop : 0.0f;
+    f32 br = borderRight > 0.0f ? borderRight : 0.0f;
+    f32 bb = borderBottom > 0.0f ? borderBottom : 0.0f;
+    f32 bl = borderLeft > 0.0f ? borderLeft : 0.0f;
+    f32 maxB = bt > br ? bt : br;
+    if (bb > maxB)
+        maxB = bb;
+    if (bl > maxB)
+        maxB = bl;
+    p.borderWidth = maxB;
+    p.borderTop = bt;
+    p.borderRight = br;
+    p.borderBottom = bb;
+    p.borderLeft = bl;
     p.shadowBlur = 0.0f;
     p.flags = RECT_PRIM_NONE;
+    p.rotationRad = rotZRad;
+    p.pivotX = pivotX;
+    p.pivotY = pivotY;
+    p.rotXRad = rotXRad;
+    p.rotYRad = rotYRad;
+    p.perspective = perspective;
     return RectBatch_push(batch, rectWithClip(p, clip));
 }
 
-bool RectBatch_pushShadow(RectBatch *batch, Rect bounds, CornerRadius radius,
-                          u32 shadowRGBA, f32 blurRadius, Rect clip) {
-    RectPrim p = { 0 };
+bool RectBatch_pushRectBorderEdges(RectBatch *batch, Rect bounds, CornerRadius radius,
+                                   u32 fillRGBA, u32 borderRGBA,
+                                   f32 borderTop, f32 borderRight,
+                                   f32 borderBottom, f32 borderLeft,
+                                   f32 rotationRad, f32 pivotX, f32 pivotY, Rect clip) {
+    return RectBatch_pushRectTransform(batch, bounds, radius, fillRGBA, borderRGBA,
+                                       borderTop, borderRight, borderBottom, borderLeft,
+                                       0.0f, 0.0f, rotationRad, 0.0f, pivotX, pivotY, clip);
+}
+
+bool RectBatch_pushRectRotated(RectBatch *batch, Rect bounds, CornerRadius radius,
+                               u32 fillRGBA, u32 borderRGBA, f32 borderWidth,
+                               f32 rotationRad, f32 pivotX, f32 pivotY, Rect clip) {
+    return RectBatch_pushRectBorderEdges(batch, bounds, radius, fillRGBA, borderRGBA,
+                                         borderWidth, borderWidth, borderWidth, borderWidth,
+                                         rotationRad, pivotX, pivotY, clip);
+}
+
+bool RectBatch_pushRect(RectBatch *batch, Rect bounds, CornerRadius radius,
+                        u32 fillRGBA, u32 borderRGBA, f32 borderWidth, Rect clip) {
+    return RectBatch_pushRectRotated(batch, bounds, radius, fillRGBA, borderRGBA,
+                                     borderWidth, 0.0f, 0.0f, 0.0f, clip);
+}
+
+bool RectBatch_pushShadowTransform(RectBatch *batch, Rect bounds, CornerRadius radius,
+                                   u32 shadowRGBA, f32 blurRadius,
+                                   f32 rotXRad, f32 rotYRad, f32 rotZRad,
+                                   f32 perspective, f32 pivotX, f32 pivotY, Rect clip) {
+    RectPrim p;
+    memset(&p, 0, sizeof(RectPrim));
     p.x = bounds.x;
     p.y = bounds.y;
     p.width = bounds.width;
@@ -215,7 +266,26 @@ bool RectBatch_pushShadow(RectBatch *batch, Rect bounds, CornerRadius radius,
     p.borderWidth = 0.0f;
     p.shadowBlur = blurRadius;
     p.flags = RECT_PRIM_SHADOW;
+    p.rotationRad = rotZRad;
+    p.pivotX = pivotX;
+    p.pivotY = pivotY;
+    p.rotXRad = rotXRad;
+    p.rotYRad = rotYRad;
+    p.perspective = perspective;
     return RectBatch_push(batch, rectWithClip(p, clip));
+}
+
+bool RectBatch_pushShadowRotated(RectBatch *batch, Rect bounds, CornerRadius radius,
+                                 u32 shadowRGBA, f32 blurRadius,
+                                 f32 rotationRad, f32 pivotX, f32 pivotY, Rect clip) {
+    return RectBatch_pushShadowTransform(batch, bounds, radius, shadowRGBA, blurRadius,
+                                         0.0f, 0.0f, rotationRad, 0.0f, pivotX, pivotY, clip);
+}
+
+bool RectBatch_pushShadow(RectBatch *batch, Rect bounds, CornerRadius radius,
+                          u32 shadowRGBA, f32 blurRadius, Rect clip) {
+    return RectBatch_pushShadowRotated(batch, bounds, radius, shadowRGBA, blurRadius,
+                                       0.0f, 0.0f, 0.0f, clip);
 }
 
 bool RectBatch_pushCircle(RectBatch *batch, f32 cx, f32 cy, f32 radius,
@@ -310,16 +380,56 @@ static bool rectSwRenderPass(const VideoPool *pool, const GraphicsImage *target,
                     if (px < r.clipX0 || px > r.clipX1 || py < r.clipY0 || py > r.clipY1)
                         continue;
                 }
+                f32 lx = px;
+                f32 ly = py;
+                if (fabsf(r.rotXRad) > 1e-5f || fabsf(r.rotYRad) > 1e-5f) {
+                    f32 cx = cosf(r.rotXRad);
+                    f32 sx = sinf(r.rotXRad);
+                    f32 cy = cosf(r.rotYRad);
+                    f32 sy = sinf(r.rotYRad);
+                    f32 cz = cosf(r.rotationRad);
+                    f32 sz = sinf(r.rotationRad);
+                    f32 r00 = cy * cz;
+                    f32 r01 = sx * sy * cz - cx * sz;
+                    f32 r02 = cx * sy * cz + sx * sz;
+                    f32 r10 = cy * sz;
+                    f32 r11 = sx * sy * sz + cx * cz;
+                    f32 r12 = cx * sy * sz - sx * cz;
+                    f32 r20 = -sy;
+                    f32 r21 = sx * cy;
+                    f32 r22 = cx * cy;
+                    f32 d = r.perspective > 1.0f ? r.perspective : 900.0f;
+                    f32 u = px - r.pivotX;
+                    f32 v = py - r.pivotY;
+                    f32 denom = r22 * d - r02 * u - r12 * v;
+                    if (fabsf(denom) < 1e-4f)
+                        continue;
+                    f32 t = (r22 * d) / denom;
+                    if (t <= 0.0f)
+                        continue;
+                    f32 wx = t * u;
+                    f32 wy = t * v;
+                    f32 wz = d * (1.0f - t);
+                    lx = r.pivotX + r00 * wx + r10 * wy + r20 * wz;
+                    ly = r.pivotY + r01 * wx + r11 * wy + r21 * wz;
+                } else if (fabsf(r.rotationRad) > 1e-5f) {
+                    f32 dx = px - r.pivotX;
+                    f32 dy = py - r.pivotY;
+                    f32 c = cosf(-r.rotationRad);
+                    f32 s = sinf(-r.rotationRad);
+                    lx = r.pivotX + dx * c - dy * s;
+                    ly = r.pivotY + dx * s + dy * c;
+                }
                 f32 pad = (r.flags & RECT_PRIM_SHADOW) != 0u
                     ? (r.shadowBlur * 2.5f > 2.0f ? r.shadowBlur * 2.5f : 2.0f)
                     : 1.5f;
-                if (px < r.x - pad || px > r.x + r.width + pad ||
-                    py < r.y - pad || py > r.y + r.height + pad) {
+                if (lx < r.x - pad || lx > r.x + r.width + pad ||
+                    ly < r.y - pad || ly > r.y + r.height + pad) {
                     continue;
                 }
                 f32 hx = r.width * 0.5f;
                 f32 hy = r.height * 0.5f;
-                f32 dist = rectSdRoundedBox(px - (r.x + hx), py - (r.y + hy), hx, hy,
+                f32 dist = rectSdRoundedBox(lx - (r.x + hx), ly - (r.y + hy), hx, hy,
                                             r.radiusTL, r.radiusTR, r.radiusBR, r.radiusBL);
                 if ((r.flags & RECT_PRIM_SHADOW) != 0u) {
                     f32 sigma = r.shadowBlur * 0.5f > 0.5f ? r.shadowBlur * 0.5f : 0.5f;
@@ -334,8 +444,37 @@ static bool rectSwRenderPass(const VideoPool *pool, const GraphicsImage *target,
                 if (outerCov <= 0.0f)
                     continue;
                 touched = true;
-                if (r.borderWidth > 0.0f && (r.borderRGBA & 0xFFu) != 0u) {
-                    f32 innerCov = rectClamp(0.5f - (dist + r.borderWidth), 0.0f, 1.0f);
+                f32 bt = r.borderTop;
+                f32 br = r.borderRight;
+                f32 bb = r.borderBottom;
+                f32 bl = r.borderLeft;
+                if (bt <= 0.0f && br <= 0.0f && bb <= 0.0f && bl <= 0.0f && r.borderWidth > 0.0f) {
+                    bt = r.borderWidth;
+                    br = r.borderWidth;
+                    bb = r.borderWidth;
+                    bl = r.borderWidth;
+                }
+                bool anyBorder = (bt > 0.0f || br > 0.0f || bb > 0.0f || bl > 0.0f);
+                if (anyBorder && (r.borderRGBA & 0xFFu) != 0u) {
+                    f32 iw = r.width - bl - br;
+                    f32 ih = r.height - bt - bb;
+                    f32 innerCov = 0.0f;
+                    if (iw > 0.0f && ih > 0.0f) {
+                        f32 ihx = iw * 0.5f;
+                        f32 ihy = ih * 0.5f;
+                        f32 icx = r.x + bl + ihx;
+                        f32 icy = r.y + bt + ihy;
+                        f32 rtl = r.radiusTL - (bl > bt ? bl : bt);
+                        f32 rtr = r.radiusTR - (br > bt ? br : bt);
+                        f32 rbr = r.radiusBR - (br > bb ? br : bb);
+                        f32 rbl = r.radiusBL - (bl > bb ? bl : bb);
+                        f32 innerDist = rectSdRoundedBox(lx - icx, ly - icy, ihx, ihy,
+                                                         rtl > 0.0f ? rtl : 0.0f,
+                                                         rtr > 0.0f ? rtr : 0.0f,
+                                                         rbr > 0.0f ? rbr : 0.0f,
+                                                         rbl > 0.0f ? rbl : 0.0f);
+                        innerCov = rectClamp(0.5f - innerDist, 0.0f, 1.0f);
+                    }
                     f32 borderCov = rectClamp(outerCov - innerCov, 0.0f, 1.0f);
                     if ((r.fillRGBA & 0xFFu) != 0u)
                         rectBlendColor(acc, r.fillRGBA, outerCov);
@@ -363,20 +502,34 @@ static bool rectSwRenderPass(const VideoPool *pool, const GraphicsImage *target,
 static Graphics *s_cachedGraphics = nullptr;
 static u32 s_cachedRectShader = 0u;
 
+/**
+ * Returns true when the active Graphics driver is the CPU software-uma fallback.
+ * @param g active Graphics context
+ * @return true if driver name starts with "soft", false on GPU drivers
+ */
 static bool rectIsSoftwareDriver(const Graphics *g) {
     string name = Graphics_driverName(g);
     return name != nullptr && name[0] == 's' && name[1] == 'o' && name[2] == 'f' && name[3] == 't';
 }
 
+/**
+ * Registers the collage_rect.metal hardware render pipeline once per Graphics
+ * context and returns the cached shader ID on all subsequent frames.
+ * @param g active Graphics context
+ * @return non-zero render shader ID on success, or 0 on registration failure
+ */
 static u32 rectEnsureShader(Graphics *g) {
     if (s_cachedGraphics == g && s_cachedRectShader != 0u)
         return s_cachedRectShader;
-    u32 id = Graphics_registerRender(g, "vex/graphvex/api/shader/msl/collage_rect.metal",
-                                     "collage_rect_vert:collage_rect_frag");
-    if (id == 0u) {
-        id = Graphics_registerRender(g, "shader/msl/collage_rect.metal",
-                                     "collage_rect_vert:collage_rect_frag");
-    }
+    static string paths[4] = {
+        "vex/graphvex/compositor/shader/msl/collage_rect.metal",
+        "worktree/vex/graphvex/compositor/shader/msl/collage_rect.metal",
+        "shader/msl/collage_rect.metal",
+        "/Users/vexgraph/~v/worktree/vex/graphvex/compositor/shader/msl/collage_rect.metal"
+    };
+    u32 id = 0u;
+    for (u32 i = 0u; i < 4u && id == 0u; i++)
+        id = Graphics_registerRender(g, paths[i], "collage_rect_vert:collage_rect_frag");
     if (id != 0u) {
         s_cachedGraphics = g;
         s_cachedRectShader = id;
@@ -384,6 +537,17 @@ static u32 rectEnsureShader(Graphics *g) {
     return id;
 }
 
+/**
+ * Renders all queued RectPrim instances into target in painter order.
+ * On Metal this uploads the primitive array once and issues a single instanced
+ * GPU quad draw via collage_rect.metal (shader cached once per Graphics context);
+ * on software-uma it falls back to rectSwRenderPass.
+ * @param batch  queued RectBatch to render
+ * @param g      active Graphics context
+ * @param arena  per-frame VideoArena for primitive and uniform uploads
+ * @param target destination RGBA8 GraphicsImage
+ * @return true on success, false on validation, upload, or draw failure
+ */
 bool RectBatch_render(const RectBatch *batch, Graphics *g, VideoArena *arena,
                       GraphicsImage *target) {
     if (!batch || !g || !arena || !GraphicsImage_isValid(target))

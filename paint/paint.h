@@ -76,10 +76,20 @@ typedef struct RectPrim {
     f32 borderWidth;
     f32 shadowBlur;
     u32 flags;
-    u32 _pad[7];
+    f32 rotationRad;
+    f32 pivotX;
+    f32 pivotY;
+    f32 borderTop;
+    f32 borderRight;
+    f32 borderBottom;
+    f32 borderLeft;
+    f32 rotXRad;
+    f32 rotYRad;
+    f32 perspective;
+    u32 _pad[5];
 } RectPrim;
 
-_Static_assert(sizeof(RectPrim) == 96, "RectPrim obeys 32-byte multiple (96B)");
+_Static_assert(sizeof(RectPrim) == 128, "RectPrim obeys 32-byte multiple (128B)");
 
 ;;CLASSNAME("RectBatch")
 
@@ -113,8 +123,29 @@ u32 RectBatch_count(const RectBatch *batch);
 bool RectBatch_push(RectBatch *batch, RectPrim prim);
 bool RectBatch_pushRect(RectBatch *batch, Rect bounds, CornerRadius radius,
                         u32 fillRGBA, u32 borderRGBA, f32 borderWidth, Rect clip);
+bool RectBatch_pushRectRotated(RectBatch *batch, Rect bounds, CornerRadius radius,
+                               u32 fillRGBA, u32 borderRGBA, f32 borderWidth,
+                               f32 rotationRad, f32 pivotX, f32 pivotY, Rect clip);
+bool RectBatch_pushRectBorderEdges(RectBatch *batch, Rect bounds, CornerRadius radius,
+                                   u32 fillRGBA, u32 borderRGBA,
+                                   f32 borderTop, f32 borderRight,
+                                   f32 borderBottom, f32 borderLeft,
+                                   f32 rotationRad, f32 pivotX, f32 pivotY, Rect clip);
+bool RectBatch_pushRectTransform(RectBatch *batch, Rect bounds, CornerRadius radius,
+                                 u32 fillRGBA, u32 borderRGBA,
+                                 f32 borderTop, f32 borderRight,
+                                 f32 borderBottom, f32 borderLeft,
+                                 f32 rotXRad, f32 rotYRad, f32 rotZRad,
+                                 f32 perspective, f32 pivotX, f32 pivotY, Rect clip);
 bool RectBatch_pushShadow(RectBatch *batch, Rect bounds, CornerRadius radius,
                           u32 shadowRGBA, f32 blurRadius, Rect clip);
+bool RectBatch_pushShadowRotated(RectBatch *batch, Rect bounds, CornerRadius radius,
+                                 u32 shadowRGBA, f32 blurRadius,
+                                 f32 rotationRad, f32 pivotX, f32 pivotY, Rect clip);
+bool RectBatch_pushShadowTransform(RectBatch *batch, Rect bounds, CornerRadius radius,
+                                   u32 shadowRGBA, f32 blurRadius,
+                                   f32 rotXRad, f32 rotYRad, f32 rotZRad,
+                                   f32 perspective, f32 pivotX, f32 pivotY, Rect clip);
 bool RectBatch_pushCircle(RectBatch *batch, f32 cx, f32 cy, f32 radius,
                           u32 fillRGBA, u32 borderRGBA, f32 borderWidth, Rect clip);
 
