@@ -25,8 +25,18 @@ struct ImagePrim {
     float rotXRad;
     float rotYRad;
     float perspective;
+    float h[9];
+    uint flags;
     uint _pad0;
+    uint _pad1;
+    uint _pad2;
+    uint _pad3;
+    uint _pad4;
+    uint _pad5;
+    uint _pad6;
 };
+
+constant uint IMAGE_PRIM_MATRIX = 1u;
 
 struct ImagePassUniform {
     uint dstWidth;
@@ -108,7 +118,13 @@ vertex ImageVertOut collage_image_vert(uint vid [[vertex_id]],
     float2 localCorner = float2(p.x + sx * p.width, p.y + sy * p.height);
     float2 worldCorner = localCorner;
     float w = 1.0f;
-    if (abs(p.rotXRad) > 1e-5f || abs(p.rotYRad) > 1e-5f || abs(p.rotationRad) > 1e-5f) {
+    if ((p.flags & IMAGE_PRIM_MATRIX) != 0u) {
+        float hx = p.h[0] * localCorner.x + p.h[1] * localCorner.y + p.h[2];
+        float hy = p.h[3] * localCorner.x + p.h[4] * localCorner.y + p.h[5];
+        float hw = max(p.h[6] * localCorner.x + p.h[7] * localCorner.y + p.h[8], 1e-3f);
+        w = hw;
+        worldCorner = float2(hx / hw, hy / hw);
+    } else if (abs(p.rotXRad) > 1e-5f || abs(p.rotYRad) > 1e-5f || abs(p.rotationRad) > 1e-5f) {
         float2 d = localCorner - float2(p.pivotX, p.pivotY);
         float cx = cos(p.rotXRad);
         float sxr = sin(p.rotXRad);
@@ -160,7 +176,8 @@ fragment float4 collage_image_frag(ImageVertOut in [[stage_in]],
         float2 center = float2(p.x + halfSize.x, p.y + halfSize.y);
         float dist = imgSdRoundedBox(in.localPos - center, halfSize,
                                      p.radiusTL, p.radiusTR, p.radiusBR, p.radiusBL);
-        cov = clamp(0.5f - dist, 0.0f, 1.0f);
+        float aa = max(fwidth(dist), 1.0f);
+        cov = clamp(0.5f - dist / aa, 0.0f, 1.0f);
         if (cov <= 1e-4f) discard_fragment();
     }
 

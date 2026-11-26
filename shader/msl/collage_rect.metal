@@ -29,11 +29,21 @@ struct RectPrim {
     float rotXRad;
     float rotYRad;
     float perspective;
+    float h[9];
+    uint gradType;
+    uint gradStopCount;
+    uint gradColors[4];
+    float gradPositions[4];
+    float gradAngleRad;
+    float gradCenterX;
+    float gradCenterY;
+    float gradRadius;
     uint _pad0;
     uint _pad1;
     uint _pad2;
     uint _pad3;
     uint _pad4;
+    uint _pad5;
 };
 
 struct RectPassUniform {
@@ -43,7 +53,9 @@ struct RectPassUniform {
     uint rectCount;
 };
 
-constant uint RECT_PRIM_SHADOW = 1u;
+constant uint RECT_PRIM_SHADOW   = 1u;
+constant uint RECT_PRIM_MATRIX   = 2u;
+constant uint RECT_PRIM_GRADIENT = 4u;
 
 static inline float rectSrgbToLinear(float c) {
     return c <= 0.04045f ? c / 12.92f : pow((c + 0.055f) / 1.055f, 2.4f);
@@ -212,7 +224,13 @@ vertex RectVertOut collage_rect_vert(uint vid [[vertex_id]],
     float2 localCorner = float2((vid & 1u) ? x1 : x0, (vid & 2u) ? y1 : y0);
     float2 worldCorner = localCorner;
     float w = 1.0f;
-    if (abs(r.rotXRad) > 1e-5f || abs(r.rotYRad) > 1e-5f || abs(r.rotationRad) > 1e-5f) {
+    if ((r.flags & RECT_PRIM_MATRIX) != 0u) {
+        float hx = r.h[0] * localCorner.x + r.h[1] * localCorner.y + r.h[2];
+        float hy = r.h[3] * localCorner.x + r.h[4] * localCorner.y + r.h[5];
+        float hw = max(r.h[6] * localCorner.x + r.h[7] * localCorner.y + r.h[8], 1e-3f);
+        w = hw;
+        worldCorner = float2(hx / hw, hy / hw);
+    } else if (abs(r.rotXRad) > 1e-5f || abs(r.rotYRad) > 1e-5f || abs(r.rotationRad) > 1e-5f) {
         float2 d = localCorner - float2(r.pivotX, r.pivotY);
         float cx = cos(r.rotXRad);
         float sx = sin(r.rotXRad);
@@ -243,6 +261,40 @@ vertex RectVertOut collage_rect_vert(uint vid [[vertex_id]],
     return out;
 }
 
+static inline float4 rectEvalGradient(RectPrim r, float2 uv, float coverage) {
+    uint n = min(r.gradStopCount, 4u);
+    if (n == 0u) return float4(0.0f);
+    if (n == 1u) return rectUnpackLinearPremul(r.gradColors[0], coverage);
+
+    float t = 0.0f;
+    if (r.gradType == 1u) {
+        float2 dir = float2(cos(r.gradAngleRad), sin(r.gradAngleRad));
+        t = dot(uv - float2(0.5f, 0.5f), dir) + 0.5f;
+    } else if (r.gradType == 2u) {
+        float rad = max(r.gradRadius, 1e-4f);
+        t = length(uv - float2(r.gradCenterX, r.gradCenterY)) / rad;
+    } else if (r.gradType == 3u) {
+        float2 d = uv - float2(r.gradCenterX, r.gradCenterY);
+        float a = atan2(d.y, d.x) - r.gradAngleRad;
+        t = fract(a / (2.0f * 3.14159265f));
+    }
+    t = clamp(t, 0.0f, 1.0f);
+
+    if (t <= r.gradPositions[0]) {
+        return rectUnpackLinearPremul(r.gradColors[0], coverage);
+    }
+    for (uint i = 1u; i < n; i++) {
+        if (t <= r.gradPositions[i]) {
+            float span = max(r.gradPositions[i] - r.gradPositions[i - 1u], 1e-5f);
+            float f = clamp((t - r.gradPositions[i - 1u]) / span, 0.0f, 1.0f);
+            float4 c0 = rectUnpackLinearPremul(r.gradColors[i - 1u], 1.0f);
+            float4 c1 = rectUnpackLinearPremul(r.gradColors[i], 1.0f);
+            return mix(c0, c1, f) * coverage;
+        }
+    }
+    return rectUnpackLinearPremul(r.gradColors[n - 1u], coverage);
+}
+
 fragment float4 collage_rect_frag(RectVertOut in [[stage_in]],
                                   device const RectPrim *prims [[buffer(0)]]) {
     RectPrim r = prims[in.instanceId];
@@ -261,6 +313,7 @@ fragment float4 collage_rect_frag(RectVertOut in [[stage_in]],
     float2 center = float2(r.x + halfSize.x, r.y + halfSize.y);
     float dist = rectSdRoundedBox(float2(px, py) - center, halfSize,
                                   r.radiusTL, r.radiusTR, r.radiusBR, r.radiusBL);
+    float aa = max(fwidth(dist), 1.0f);
 
     if ((r.flags & RECT_PRIM_SHADOW) != 0u) {
         float sigma = max(r.shadowBlur * 0.5f, 0.5f);
@@ -271,8 +324,11 @@ fragment float4 collage_rect_frag(RectVertOut in [[stage_in]],
         return rectUnpackLinearPremul(r.fillRGBA, cov);
     }
 
-    float outerCov = clamp(0.5f - dist, 0.0f, 1.0f);
+    float outerCov = clamp(0.5f - dist / aa, 0.0f, 1.0f);
     if (outerCov <= 0.0f) discard_fragment();
+
+    bool hasGrad = ((r.flags & RECT_PRIM_GRADIENT) != 0u) && r.gradType != 0u && r.gradStopCount > 0u;
+    float2 uv = float2((px - r.x) / max(r.width, 1e-4f), (py - r.y) / max(r.height, 1e-4f));
 
     float4 outColor = float4(0.0f);
     float bt = r.borderTop;
@@ -299,16 +355,20 @@ fragment float4 collage_rect_frag(RectVertOut in [[stage_in]],
                 max(r.radiusTR - max(br, bt), 0.0f),
                 max(r.radiusBR - max(br, bb), 0.0f),
                 max(r.radiusBL - max(bl, bb), 0.0f));
-            innerCov = clamp(0.5f - innerDist, 0.0f, 1.0f);
+            innerCov = clamp(0.5f - innerDist / aa, 0.0f, 1.0f);
         }
         float borderCov = clamp(outerCov - innerCov, 0.0f, 1.0f);
-        if ((r.fillRGBA & 0xFFu) != 0u) {
+        if (hasGrad) {
+            outColor = rectEvalGradient(r, uv, outerCov);
+        } else if ((r.fillRGBA & 0xFFu) != 0u) {
             outColor = rectUnpackLinearPremul(r.fillRGBA, outerCov);
         }
         if (borderCov > 0.0f) {
             float4 borderSrc = rectUnpackLinearPremul(r.borderRGBA, borderCov);
             outColor = borderSrc + outColor * (1.0f - borderSrc.a);
         }
+    } else if (hasGrad) {
+        outColor = rectEvalGradient(r, uv, outerCov);
     } else if ((r.fillRGBA & 0xFFu) != 0u) {
         outColor = rectUnpackLinearPremul(r.fillRGBA, outerCov);
     }

@@ -22,11 +22,13 @@ struct GlyphPrim {
     float rotXRad;
     float rotYRad;
     float perspective;
+    float h[9];
+    uint flags;
     uint _pad0;
     uint _pad1;
-    uint _pad2;
-    uint _pad3;
 };
+
+constant uint GLYPH_PRIM_MATRIX = 1u;
 
 struct TextPassUniform {
     uint dstWidth;
@@ -101,7 +103,13 @@ vertex TextVertOut collage_text_vert(uint vid [[vertex_id]],
     float2 localCorner = float2(g.x + sx * g.width, g.y + sy * g.height);
     float2 corner = localCorner;
     float w = 1.0f;
-    if (abs(g.rotXRad) > 1e-5f || abs(g.rotYRad) > 1e-5f || abs(g.rotationRad) > 1e-5f) {
+    if ((g.flags & GLYPH_PRIM_MATRIX) != 0u) {
+        float hx = g.h[0] * localCorner.x + g.h[1] * localCorner.y + g.h[2];
+        float hy = g.h[3] * localCorner.x + g.h[4] * localCorner.y + g.h[5];
+        float hw = max(g.h[6] * localCorner.x + g.h[7] * localCorner.y + g.h[8], 1e-3f);
+        w = hw;
+        corner = float2(hx / hw, hy / hw);
+    } else if (abs(g.rotXRad) > 1e-5f || abs(g.rotYRad) > 1e-5f || abs(g.rotationRad) > 1e-5f) {
         float2 d = localCorner - float2(g.pivotX, g.pivotY);
         float cx = cos(g.rotXRad);
         float sxr = sin(g.rotXRad);
