@@ -62,6 +62,8 @@ _Static_assert(sizeof(ShapedGlyph) == 32, "ShapedGlyph obeys 32-byte floor");
 
 ;;CLASSNAME("GlyphPrim")
 
+#define GLYPH_PRIM_MATRIX (1u << 0)
+
 typedef struct GlyphPrim {
     f32 x;
     f32 y;
@@ -83,10 +85,12 @@ typedef struct GlyphPrim {
     f32 rotXRad;
     f32 rotYRad;
     f32 perspective;
-    u32 _pad[4];
+    f32 h[9];
+    u32 flags;
+    u32 _pad[2];
 } GlyphPrim;
 
-_Static_assert(sizeof(GlyphPrim) == 96, "GlyphPrim obeys 32-byte multiple (96B)");
+_Static_assert(sizeof(GlyphPrim) == 128, "GlyphPrim obeys 32-byte multiple (128B)");
 
 ;;CLASSNAME("TextAtlas")
 
@@ -164,6 +168,10 @@ bool TextBatch_pushTextRangeTransform(TextBatch *batch, TextAtlas *atlas,
                                       bool ligatures, u32 colorRGBA,
                                       f32 rotXRad, f32 rotYRad, f32 rotZRad,
                                       f32 perspective, f32 pivotX, f32 pivotY, Rect clip);
+bool TextBatch_pushTextRangeMatrix(TextBatch *batch, TextAtlas *atlas,
+                                   f32 x, f32 y, string text, bytes start, bytes end,
+                                   bool ligatures, u32 colorRGBA,
+                                   const f32 h[9], Rect clip);
 bool TextBatch_pushText(TextBatch *batch, TextAtlas *atlas,
                         f32 x, f32 y, string text, u32 colorRGBA, Rect clip);
 bool TextBatch_render(const TextBatch *batch, const TextAtlas *atlas,

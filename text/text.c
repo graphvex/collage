@@ -741,11 +741,12 @@ static bool textIsLigaturePair(utf8 a, utf8 b) {
  * @param clip      clip rectangle in target pixels (empty disables clip)
  * @return true on success, false on invalid arguments or allocation failure
  */
-bool TextBatch_pushTextRangeTransform(TextBatch *batch, TextAtlas *atlas,
-                                      f32 x, f32 y, string text, bytes start, bytes end,
-                                      bool ligatures, u32 colorRGBA,
-                                      f32 rotXRad, f32 rotYRad, f32 rotZRad,
-                                      f32 perspective, f32 pivotX, f32 pivotY, Rect clip) {
+static bool textPushRangeInternal(TextBatch *batch, TextAtlas *atlas,
+                                f32 x, f32 y, string text, bytes start, bytes end,
+                                bool ligatures, u32 colorRGBA,
+                                f32 rotXRad, f32 rotYRad, f32 rotZRad,
+                                f32 perspective, f32 pivotX, f32 pivotY,
+                                const f32 h[9], Rect clip) {
     if (!batch || !atlas || !text)
         return false;
     if (end <= start)
@@ -791,6 +792,11 @@ bool TextBatch_pushTextRangeTransform(TextBatch *batch, TextAtlas *atlas,
                 prim.rotXRad = rotXRad;
                 prim.rotYRad = rotYRad;
                 prim.perspective = perspective;
+                if (h) {
+                    prim.flags = GLYPH_PRIM_MATRIX;
+                    for (u32 k = 0u; k < 9u; k++)
+                        prim.h[k] = h[k];
+                }
                 if (!textBatchPushPrim(batch, prim))
                     return false;
             }
@@ -827,6 +833,11 @@ bool TextBatch_pushTextRangeTransform(TextBatch *batch, TextAtlas *atlas,
             prim.rotXRad = rotXRad;
             prim.rotYRad = rotYRad;
             prim.perspective = perspective;
+            if (h) {
+                prim.flags = GLYPH_PRIM_MATRIX;
+                for (u32 k = 0u; k < 9u; k++)
+                    prim.h[k] = h[k];
+            }
             if (!textBatchPushPrim(batch, prim))
                 return false;
         }
@@ -838,6 +849,25 @@ bool TextBatch_pushTextRangeTransform(TextBatch *batch, TextAtlas *atlas,
         penX += adv;
     }
     return true;
+}
+
+bool TextBatch_pushTextRangeTransform(TextBatch *batch, TextAtlas *atlas,
+                                      f32 x, f32 y, string text, bytes start, bytes end,
+                                      bool ligatures, u32 colorRGBA,
+                                      f32 rotXRad, f32 rotYRad, f32 rotZRad,
+                                      f32 perspective, f32 pivotX, f32 pivotY, Rect clip) {
+    return textPushRangeInternal(batch, atlas, x, y, text, start, end,
+                                 ligatures, colorRGBA, rotXRad, rotYRad, rotZRad,
+                                 perspective, pivotX, pivotY, nullptr, clip);
+}
+
+bool TextBatch_pushTextRangeMatrix(TextBatch *batch, TextAtlas *atlas,
+                                   f32 x, f32 y, string text, bytes start, bytes end,
+                                   bool ligatures, u32 colorRGBA,
+                                   const f32 h[9], Rect clip) {
+    return textPushRangeInternal(batch, atlas, x, y, text, start, end,
+                                 ligatures, colorRGBA, 0.0f, 0.0f, 0.0f,
+                                 0.0f, 0.0f, 0.0f, h, clip);
 }
 
 bool TextBatch_pushTextRangeRotated(TextBatch *batch, TextAtlas *atlas,
@@ -889,6 +919,27 @@ static bool textIsSoftwareDriver(string name) {
     return name && name[0] == 's' && name[1] == 'o' && name[2] == 'f' && name[3] == 't';
 }
 
+static bool textInvertH3(const f32 h[9], f32 inv[9]) {
+    f32 c00 = h[4] * h[8] - h[5] * h[7];
+    f32 c01 = h[5] * h[6] - h[3] * h[8];
+    f32 c02 = h[3] * h[7] - h[4] * h[6];
+    f32 det = h[0] * c00 + h[1] * c01 + h[2] * c02;
+    if (fabsf(det) < 1e-7f)
+        return false;
+
+    f32 invDet = 1.0f / det;
+    inv[0] = c00 * invDet;
+    inv[1] = (h[2] * h[7] - h[1] * h[8]) * invDet;
+    inv[2] = (h[1] * h[5] - h[2] * h[4]) * invDet;
+    inv[3] = c01 * invDet;
+    inv[4] = (h[0] * h[8] - h[2] * h[6]) * invDet;
+    inv[5] = (h[2] * h[3] - h[0] * h[5]) * invDet;
+    inv[6] = c02 * invDet;
+    inv[7] = (h[1] * h[6] - h[0] * h[7]) * invDet;
+    inv[8] = (h[0] * h[4] - h[1] * h[3]) * invDet;
+    return true;
+}
+
 static bool textRenderSoftware(const TextBatch *batch, const TextAtlas *atlas,
                                const VideoPool *pool, GraphicsImage *target) {
     u8 *dstPx = (u8*) VideoMemory_map(pool, GraphicsImage_data(target));
@@ -913,8 +964,12 @@ static bool textRenderSoftware(const TextBatch *batch, const TextAtlas *atlas,
         u32 atlasH = GraphicsImage_height(aImg);
         u32 atlasStride = GraphicsImage_strideBytes(aImg);
 
-        bool has3D = fabsf(g.rotXRad) > 1e-5f || fabsf(g.rotYRad) > 1e-5f;
-        bool hasRot = has3D || fabsf(g.rotationRad) > 1e-5f;
+        bool hasMatrix = (g.flags & GLYPH_PRIM_MATRIX) != 0u;
+        f32 invH[9];
+        if (hasMatrix && !textInvertH3(g.h, invH))
+            continue;
+        bool has3D = !hasMatrix && (fabsf(g.rotXRad) > 1e-5f || fabsf(g.rotYRad) > 1e-5f);
+        bool hasRot = !hasMatrix && (has3D || fabsf(g.rotationRad) > 1e-5f);
         f32 cosR = (!has3D && hasRot) ? cosf(g.rotationRad) : 1.0f;
         f32 sinR = (!has3D && hasRot) ? sinf(g.rotationRad) : 0.0f;
         f32 cx3 = cosf(g.rotXRad);
@@ -937,7 +992,7 @@ static bool textRenderSoftware(const TextBatch *batch, const TextAtlas *atlas,
         i32 y0 = (i32) floorf(g.y);
         i32 x1 = (i32) ceilf(g.x + g.width);
         i32 y1 = (i32) ceilf(g.y + g.height);
-        if (hasRot) {
+        if (hasMatrix || hasRot) {
             f32 cornersX[4];
             f32 cornersY[4];
             cornersX[0] = g.x;
@@ -953,20 +1008,32 @@ static bool textRenderSoftware(const TextBatch *batch, const TextAtlas *atlas,
             f32 maxX = -1e9f;
             f32 maxY = -1e9f;
             for (u32 c = 0u; c < 4u; c++) {
-                f32 rx = cornersX[c] - g.pivotX;
-                f32 ry = cornersY[c] - g.pivotY;
-                f32 wx = g.pivotX + rx * cosR - ry * sinR;
-                f32 wy = g.pivotY + rx * sinR + ry * cosR;
-                if (has3D) {
-                    f32 px3 = r00 * rx + r01 * ry;
-                    f32 py3 = r10 * rx + r11 * ry;
-                    f32 pz3 = r20 * rx + r21 * ry;
-                    f32 denom = persp - pz3;
-                    if (denom < 1.0f)
-                        denom = 1.0f;
-                    f32 invW = persp / denom;
-                    wx = g.pivotX + px3 * invW;
-                    wy = g.pivotY + py3 * invW;
+                f32 wx = cornersX[c];
+                f32 wy = cornersY[c];
+                if (hasMatrix) {
+                    f32 hx = g.h[0] * wx + g.h[1] * wy + g.h[2];
+                    f32 hy = g.h[3] * wx + g.h[4] * wy + g.h[5];
+                    f32 hw = g.h[6] * wx + g.h[7] * wy + g.h[8];
+                    if (hw < 1e-3f)
+                        hw = 1e-3f;
+                    wx = hx / hw;
+                    wy = hy / hw;
+                } else {
+                    f32 rx = cornersX[c] - g.pivotX;
+                    f32 ry = cornersY[c] - g.pivotY;
+                    wx = g.pivotX + rx * cosR - ry * sinR;
+                    wy = g.pivotY + rx * sinR + ry * cosR;
+                    if (has3D) {
+                        f32 px3 = r00 * rx + r01 * ry;
+                        f32 py3 = r10 * rx + r11 * ry;
+                        f32 pz3 = r20 * rx + r21 * ry;
+                        f32 denom = persp - pz3;
+                        if (denom < 1.0f)
+                            denom = 1.0f;
+                        f32 invW = persp / denom;
+                        wx = g.pivotX + px3 * invW;
+                        wy = g.pivotY + py3 * invW;
+                    }
                 }
                 if (wx < minX)
                     minX = wx;
@@ -1006,7 +1073,15 @@ static bool textRenderSoftware(const TextBatch *batch, const TextAtlas *atlas,
                 }
                 f32 lx = fx;
                 f32 ly = fy;
-                if (has3D) {
+                if (hasMatrix) {
+                    f32 hx = invH[0] * fx + invH[1] * fy + invH[2];
+                    f32 hy = invH[3] * fx + invH[4] * fy + invH[5];
+                    f32 hw = invH[6] * fx + invH[7] * fy + invH[8];
+                    if (fabsf(hw) < 1e-5f)
+                        continue;
+                    lx = hx / hw;
+                    ly = hy / hw;
+                } else if (has3D) {
                     f32 u = fx - g.pivotX;
                     f32 v = fy - g.pivotY;
                     f32 denom = r22 * persp - r02 * u - r12 * v;
