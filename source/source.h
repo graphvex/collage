@@ -46,6 +46,8 @@ _Static_assert(sizeof(SceneSource) == 64, "SceneSource obeys 32-byte multiple (6
  * f32 perspective                  - perspective distance in pixels (default 900)
  * u32 _pad0                        - alignment padding to 96 bytes
  */
+#define IMAGE_PRIM_MATRIX (1u << 0)
+
 typedef struct ImagePrim {
     f32 x;
     f32 y;
@@ -70,10 +72,12 @@ typedef struct ImagePrim {
     f32 rotXRad;
     f32 rotYRad;
     f32 perspective;
-    u32 _pad0;
+    f32 h[9];
+    u32 flags;
+    u32 _pad[7];
 } ImagePrim;
 
-_Static_assert(sizeof(ImagePrim) == 96, "ImagePrim obeys 32-byte multiple (96B)");
+_Static_assert(sizeof(ImagePrim) == 160, "ImagePrim obeys 32-byte multiple (160B)");
 
 /**
  * Uniform block uploaded for collage_image.metal textured-quad passes.
@@ -115,6 +119,9 @@ bool Compositor_drawImageTransform(Graphics *g, VideoArena *arena, GraphicsImage
                                    f32 opacity, f32 rotXRad, f32 rotYRad, f32 rotZRad,
                                    f32 perspective, f32 pivotX, f32 pivotY,
                                    Rect clip, u32 fitMode);
+bool Compositor_drawImageMatrix(Graphics *g, VideoArena *arena, GraphicsImage *target,
+                                const GraphicsImage *src, Rect bounds, CornerRadius radius,
+                                f32 opacity, const f32 h[9], Rect clip, u32 fitMode);
 
 /** Platform image decode hooks implemented in source_cocoa.m on Apple platforms. */
 bool Compositor_decodeImageRgba8(string path, u32 maxDimension,

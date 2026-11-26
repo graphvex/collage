@@ -153,6 +153,29 @@ static f32 srcSdRoundedBox(f32 px, f32 py, f32 bx, f32 by,
     return inside + sqrtf(mx * mx + my * my) - r;
 }
 
+static bool sourceInvertH3(const f32 h[9], f32 inv[9])
+{
+    f32 c00 = h[4] * h[8] - h[5] * h[7];
+    f32 c01 = h[5] * h[6] - h[3] * h[8];
+    f32 c02 = h[3] * h[7] - h[4] * h[6];
+    f32 det = h[0] * c00 + h[1] * c01 + h[2] * c02;
+    if (fabsf(det) < 1e-7f)
+        return false;
+
+    f32 invDet = 1.0f / det;
+    inv[0] = c00 * invDet;
+    inv[1] = (h[2] * h[7] - h[1] * h[8]) * invDet;
+    inv[2] = (h[1] * h[5] - h[2] * h[4]) * invDet;
+    inv[3] = c01 * invDet;
+    inv[4] = (h[0] * h[8] - h[2] * h[6]) * invDet;
+    inv[5] = (h[2] * h[3] - h[0] * h[5]) * invDet;
+    inv[6] = c02 * invDet;
+    inv[7] = (h[1] * h[6] - h[0] * h[7]) * invDet;
+    inv[8] = (h[0] * h[4] - h[1] * h[3]) * invDet;
+
+    return true;
+}
+
 static bool sourceSwDrawImage(const VideoPool *pool, const GraphicsImage *target,
                               const GraphicsImage *src, ImagePrim p)
 {
@@ -172,6 +195,10 @@ static bool sourceSwDrawImage(const VideoPool *pool, const GraphicsImage *target
 
     bool hasClip = p.clipX1 > p.clipX0 && p.clipY1 > p.clipY0;
     bool hasRad = p.radiusTL > 0.0f || p.radiusTR > 0.0f || p.radiusBR > 0.0f || p.radiusBL > 0.0f;
+    bool hasMatrix = (p.flags & IMAGE_PRIM_MATRIX) != 0u;
+    f32 invH[9];
+    if (hasMatrix && !sourceInvertH3(p.h, invH))
+        return true;
     f32 op = srcClamp(p.opacity, 0.0f, 1.0f);
 
     for (u32 y = 0u; y < dh; y++) {
@@ -186,7 +213,15 @@ static bool sourceSwDrawImage(const VideoPool *pool, const GraphicsImage *target
 
             f32 lx = px;
             f32 ly = py;
-            if (fabsf(p.rotXRad) > 1e-5f || fabsf(p.rotYRad) > 1e-5f) {
+            if (hasMatrix) {
+                f32 hx = invH[0] * px + invH[1] * py + invH[2];
+                f32 hy = invH[3] * px + invH[4] * py + invH[5];
+                f32 hw = invH[6] * px + invH[7] * py + invH[8];
+                if (fabsf(hw) < 1e-5f)
+                    continue;
+                lx = hx / hw;
+                ly = hy / hw;
+            } else if (fabsf(p.rotXRad) > 1e-5f || fabsf(p.rotYRad) > 1e-5f) {
                 f32 cx = cosf(p.rotXRad);
                 f32 sxr = sinf(p.rotXRad);
                 f32 cy = cosf(p.rotYRad);
@@ -271,11 +306,11 @@ static bool sourceSwDrawImage(const VideoPool *pool, const GraphicsImage *target
     return true;
 }
 
-bool Compositor_drawImageTransform(Graphics *g, VideoArena *arena, GraphicsImage *target,
-                                   const GraphicsImage *src, Rect bounds, CornerRadius radius,
-                                   f32 opacity, f32 rotXRad, f32 rotYRad, f32 rotZRad,
-                                   f32 perspective, f32 pivotX, f32 pivotY,
-                                   Rect clip, u32 fitMode)
+static bool sourceDrawImageInternal(Graphics *g, VideoArena *arena, GraphicsImage *target,
+                                    const GraphicsImage *src, Rect bounds, CornerRadius radius,
+                                    f32 opacity, f32 rotXRad, f32 rotYRad, f32 rotZRad,
+                                    f32 perspective, f32 pivotX, f32 pivotY,
+                                    const f32 h[9], Rect clip, u32 fitMode)
 {
     if (!g || !arena || !GraphicsImage_isValid(target) || !GraphicsImage_isValid(src))
         return false;
@@ -385,6 +420,11 @@ bool Compositor_drawImageTransform(Graphics *g, VideoArena *arena, GraphicsImage
     prim.rotXRad = rotXRad;
     prim.rotYRad = rotYRad;
     prim.perspective = perspective;
+    if (h) {
+        prim.flags = IMAGE_PRIM_MATRIX;
+        for (u32 k = 0u; k < 9u; k++)
+            prim.h[k] = h[k];
+    }
 
     if (sourceIsSoftwareDriver(g)) {
         if (!Graphics_submit(g))
@@ -416,6 +456,26 @@ bool Compositor_drawImageTransform(Graphics *g, VideoArena *arena, GraphicsImage
 
     Graphics_setTarget(g, target);
     return Graphics_drawWithSource(g, shaderId, src, primAddr, 0u, 1u, uAddr, sizeof(ImagePassUniform));
+}
+
+bool Compositor_drawImageTransform(Graphics *g, VideoArena *arena, GraphicsImage *target,
+                                   const GraphicsImage *src, Rect bounds, CornerRadius radius,
+                                   f32 opacity, f32 rotXRad, f32 rotYRad, f32 rotZRad,
+                                   f32 perspective, f32 pivotX, f32 pivotY,
+                                   Rect clip, u32 fitMode)
+{
+    return sourceDrawImageInternal(g, arena, target, src, bounds, radius,
+                                   opacity, rotXRad, rotYRad, rotZRad,
+                                   perspective, pivotX, pivotY, nullptr, clip, fitMode);
+}
+
+bool Compositor_drawImageMatrix(Graphics *g, VideoArena *arena, GraphicsImage *target,
+                                const GraphicsImage *src, Rect bounds, CornerRadius radius,
+                                f32 opacity, const f32 h[9], Rect clip, u32 fitMode)
+{
+    return sourceDrawImageInternal(g, arena, target, src, bounds, radius,
+                                   opacity, 0.0f, 0.0f, 0.0f,
+                                   0.0f, 0.0f, 0.0f, h, clip, fitMode);
 }
 
 bool Compositor_drawImage(Graphics *g, VideoArena *arena, GraphicsImage *target,
