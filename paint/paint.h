@@ -32,30 +32,75 @@ typedef struct Stroke {
 
 _Static_assert(sizeof(Stroke) == 32, "Stroke obeys 32-byte floor");
 
-;;CLASSNAME("Shape")
+;;CLASSNAME("CollageShape")
 
-typedef enum ShapeKind {
-    SHAPE_RECT         = 0,
-    SHAPE_ROUNDED_RECT = 1,
-    SHAPE_CIRCLE       = 2,
-    SHAPE_SDF_ATLAS    = 3
-} ShapeKind;
+typedef enum CollageShapeKind {
+    COLLAGE_SHAPE_RECT         = 0,
+    COLLAGE_SHAPE_ROUNDED_RECT = 1,
+    COLLAGE_SHAPE_CIRCLE       = 2,
+    COLLAGE_SHAPE_SDF_ATLAS    = 3
+} CollageShapeKind;
 
-typedef struct Shape {
-    ShapeKind kind;
+typedef struct CollageShape {
+    CollageShapeKind kind;
     u32 sdfAtlasSlot;
     Rect bounds;
     CornerRadius radius;
     u32 _pad[6];
-} Shape;
+} CollageShape;
 
-_Static_assert(sizeof(Shape) == 96, "Shape obeys 32-byte multiple (96B)");
+_Static_assert(sizeof(CollageShape) == 96, "CollageShape obeys 32-byte multiple (96B)");
+
+;;CLASSNAME("GradientKind")
+
+typedef enum GradientKind {
+    GRADIENT_NONE   = 0,
+    GRADIENT_LINEAR = 1,
+    GRADIENT_RADIAL = 2,
+    GRADIENT_CONIC  = 3
+} GradientKind;
+
+;;CLASSNAME("Gradient")
+
+/**
+ * Multi-stop hardware gradient descriptor (up to 4 inline stops, 64 bytes).
+ *
+ * GradientKind kind - GRADIENT_NONE / LINEAR / RADIAL / CONIC
+ * u32 stopCount     - active stop count in [0, 4]
+ * u32 colors[4]     - packed RGBA8 stop colors
+ * f32 positions[4]  - normalized stop positions in [0.0, 1.0]
+ * f32 angleRad      - linear/conic angle in radians
+ * f32 centerX       - normalized radial/conic center X in [0.0, 1.0]
+ * f32 centerY       - normalized radial/conic center Y in [0.0, 1.0]
+ * f32 radius        - normalized radial radius (> 0.0)
+ * u32 _pad[2]       - alignment padding to 64 bytes
+ */
+typedef struct Gradient {
+    GradientKind kind;
+    u32 stopCount;
+    u32 colors[4];
+    f32 positions[4];
+    f32 angleRad;
+    f32 centerX;
+    f32 centerY;
+    f32 radius;
+    u32 _pad[2];
+} Gradient;
+
+_Static_assert(sizeof(Gradient) == 64, "Gradient obeys 32-byte multiple (64B)");
+
+Gradient Gradient_linear(f32 angleDeg, u32 c0, u32 c1);
+Gradient Gradient_radial(f32 centerX, f32 centerY, f32 radius, u32 c0, u32 c1);
+Gradient Gradient_conic(f32 centerX, f32 centerY, f32 angleDeg, u32 c0, u32 c1);
+Gradient Gradient_addStop(Gradient grad, f32 position, u32 colorRGBA);
 
 ;;CLASSNAME("RectPrim")
 
 typedef enum RectPrimFlags {
-    RECT_PRIM_NONE   = 0u,
-    RECT_PRIM_SHADOW = 1u << 0
+    RECT_PRIM_NONE     = 0u,
+    RECT_PRIM_SHADOW   = 1u << 0,
+    RECT_PRIM_MATRIX   = 1u << 1,
+    RECT_PRIM_GRADIENT = 1u << 2
 } RectPrimFlags;
 
 typedef struct RectPrim {
@@ -86,10 +131,19 @@ typedef struct RectPrim {
     f32 rotXRad;
     f32 rotYRad;
     f32 perspective;
-    u32 _pad[5];
+    f32 h[9];
+    u32 gradType;
+    u32 gradStopCount;
+    u32 gradColors[4];
+    f32 gradPositions[4];
+    f32 gradAngleRad;
+    f32 gradCenterX;
+    f32 gradCenterY;
+    f32 gradRadius;
+    u32 _pad[6];
 } RectPrim;
 
-_Static_assert(sizeof(RectPrim) == 128, "RectPrim obeys 32-byte multiple (128B)");
+_Static_assert(sizeof(RectPrim) == 224, "RectPrim obeys 32-byte multiple (224B)");
 
 ;;CLASSNAME("RectBatch")
 
@@ -137,6 +191,11 @@ bool RectBatch_pushRectTransform(RectBatch *batch, Rect bounds, CornerRadius rad
                                  f32 borderBottom, f32 borderLeft,
                                  f32 rotXRad, f32 rotYRad, f32 rotZRad,
                                  f32 perspective, f32 pivotX, f32 pivotY, Rect clip);
+bool RectBatch_pushRectMatrix(RectBatch *batch, Rect bounds, CornerRadius radius,
+                              u32 fillRGBA, const Gradient *grad, u32 borderRGBA,
+                              f32 borderTop, f32 borderRight,
+                              f32 borderBottom, f32 borderLeft,
+                              const f32 h[9], Rect clip);
 bool RectBatch_pushShadow(RectBatch *batch, Rect bounds, CornerRadius radius,
                           u32 shadowRGBA, f32 blurRadius, Rect clip);
 bool RectBatch_pushShadowRotated(RectBatch *batch, Rect bounds, CornerRadius radius,
@@ -146,6 +205,9 @@ bool RectBatch_pushShadowTransform(RectBatch *batch, Rect bounds, CornerRadius r
                                    u32 shadowRGBA, f32 blurRadius,
                                    f32 rotXRad, f32 rotYRad, f32 rotZRad,
                                    f32 perspective, f32 pivotX, f32 pivotY, Rect clip);
+bool RectBatch_pushShadowMatrix(RectBatch *batch, Rect bounds, CornerRadius radius,
+                                u32 shadowRGBA, f32 blurRadius,
+                                const f32 h[9], Rect clip);
 bool RectBatch_pushCircle(RectBatch *batch, f32 cx, f32 cy, f32 radius,
                           u32 fillRGBA, u32 borderRGBA, f32 borderWidth, Rect clip);
 
