@@ -2,10 +2,8 @@
 #define COLLAGE_SOURCE_H
 
 /**
- * source/source.h, rect sources (Solid, Image, Glyph, Vector, SceneSource).
- *
- * SceneSource consumes the newest completed scene Image (e.g. from meld) as an
- * ordinary rect at the panel's eventBound without collage including meld.
+ * source/source.h -- rect sources (Solid, Image, Glyph, Vector, SceneSource),
+ * disk image decoding, and GPU textured-quad image rendering.
  */
 
 #include "rect/rect.h"
@@ -32,7 +30,95 @@ typedef struct SceneSource {
 
 _Static_assert(sizeof(SceneSource) == 64, "SceneSource obeys 32-byte multiple (64B)");
 
+;;CLASSNAME("ImagePrim")
+
+/**
+ * Instanced GPU textured-quad primitive for collage_image.metal.
+ *
+ * f32 x / y / width / height       - destination quad rectangle in target pixels
+ * f32 uvX / uvY / uvW / uvH        - normalized source UV sub-rectangle [0, 1]
+ * f32 radiusTL / TR / BR / BL      - per-corner rounded SDF clip radii in pixels
+ * f32 clipX0 / Y0 / X1 / Y1        - outer clip rectangle in target pixels
+ * f32 opacity                      - alpha multiplier in [0, 1]
+ * f32 rotationRad                  - clockwise Z rotation in radians around pivot
+ * f32 pivotX / pivotY              - rotation pivot in target pixels
+ * f32 rotXRad / rotYRad            - 3D perspective X/Y tilt in radians
+ * f32 perspective                  - perspective distance in pixels (default 900)
+ * u32 _pad0                        - alignment padding to 96 bytes
+ */
+typedef struct ImagePrim {
+    f32 x;
+    f32 y;
+    f32 width;
+    f32 height;
+    f32 uvX;
+    f32 uvY;
+    f32 uvW;
+    f32 uvH;
+    f32 radiusTL;
+    f32 radiusTR;
+    f32 radiusBR;
+    f32 radiusBL;
+    f32 clipX0;
+    f32 clipY0;
+    f32 clipX1;
+    f32 clipY1;
+    f32 opacity;
+    f32 rotationRad;
+    f32 pivotX;
+    f32 pivotY;
+    f32 rotXRad;
+    f32 rotYRad;
+    f32 perspective;
+    u32 _pad0;
+} ImagePrim;
+
+_Static_assert(sizeof(ImagePrim) == 96, "ImagePrim obeys 32-byte multiple (96B)");
+
+/**
+ * Uniform block uploaded for collage_image.metal textured-quad passes.
+ *
+ * u32 dstWidth / dstHeight / dstStrideBytes - destination target layout
+ * u32 srcWidth / srcHeight / srcStrideBytes - source image layout
+ * u32 _pad0 / _pad1                         - alignment padding to 32 bytes
+ */
+typedef struct ImagePassUniform {
+    u32 dstWidth;
+    u32 dstHeight;
+    u32 dstStrideBytes;
+    u32 srcWidth;
+    u32 srcHeight;
+    u32 srcStrideBytes;
+    u32 _pad0;
+    u32 _pad1;
+} ImagePassUniform;
+
+_Static_assert(sizeof(ImagePassUniform) == 32, "ImagePassUniform obeys 32-byte floor");
+
 SceneSource SceneSource_3(const GraphicsImage *sceneImage, u64 sceneVersion, Rect eventRect);
 #define SceneSource(...) CONSTRUCTOR_DISPATCH(SceneSource, __VA_ARGS__)
+
+/** Decodes an image file (PNG/JPEG/WebP) from disk into a VideoArena GraphicsImage. */
+bool Compositor_loadImageFile(Graphics *g, VideoArena *arena, string path,
+                              u32 maxDimension, GraphicsImage *outImage);
+
+/**
+ * Draws src into target with bilinear scaling, fit mode (0=native, 1=contain,
+ * 2=cover, 3=stretch), rounded-corner SDF clipping, opacity, and rotation.
+ */
+bool Compositor_drawImage(Graphics *g, VideoArena *arena, GraphicsImage *target,
+                          const GraphicsImage *src, Rect bounds, CornerRadius radius,
+                          f32 opacity, f32 rotationRad, f32 pivotX, f32 pivotY,
+                          Rect clip, u32 fitMode);
+bool Compositor_drawImageTransform(Graphics *g, VideoArena *arena, GraphicsImage *target,
+                                   const GraphicsImage *src, Rect bounds, CornerRadius radius,
+                                   f32 opacity, f32 rotXRad, f32 rotYRad, f32 rotZRad,
+                                   f32 perspective, f32 pivotX, f32 pivotY,
+                                   Rect clip, u32 fitMode);
+
+/** Platform image decode hooks implemented in source_cocoa.m on Apple platforms. */
+bool Compositor_decodeImageRgba8(string path, u32 maxDimension,
+                                 u8 **outPixels, u32 *outWidth, u32 *outHeight);
+fn Compositor_freeDecodedRgba8(u8 *pixels);
 
 #endif

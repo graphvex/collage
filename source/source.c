@@ -1,30 +1,429 @@
-/** source/source.c, SceneSource construction and rect fit. */
+/** source/source.c -- SceneSource, disk image loading, and GPU textured-quad rendering. */
 
 #include "vex.h"
 #include "source/source.h"
 
+#include <math.h>
+#include <string.h>
+
 ;;DEFINITION
 /**
- * SceneSource descriptor binding a published GraphicsImage and its monotonic
- * sceneVersion to a compositor event rectangle.
+ * SceneSource descriptor, platform-backed disk image loader (PNG/JPEG/WebP),
+ * and hardware-accelerated textured-quad image renderer supporting bilinear
+ * scaling, aspect fit modes, rounded-corner SDF clipping, opacity, and rotation.
  */
+
 ;;OVERVIEW
 /**
  * ============================================================================
- * CLASS: SceneSource (compositor/source/source.c)
+ * MODULE: Source (compositor/source/source.c)
  * ============================================================================
- * Lightweight value descriptor referencing a rendered scene image.
+ * Bridges disk image assets and SceneSources into GPU GraphicsImage quads.
  *
- * FUNCTION REGISTRY:
- *   - SceneSource_3(sceneImage, sceneVersion, eventRect)
+ * --CONSTRUCTORS-------------------------
+ * public   SceneSource_3                constructs SceneSource value
+ *
+ * --FUNCTIONS----------------------------
+ * public   Compositor_loadImageFile     decodes disk image into VideoArena GraphicsImage
+ * public   Compositor_drawImage         renders scaled/rounded/rotated image quad
  * ============================================================================
  */
 
-SceneSource SceneSource_3(const GraphicsImage *sceneImage, u64 sceneVersion, Rect eventRect) {
-    return (SceneSource){
-        .sceneImage = sceneImage,
-        .sceneVersion = sceneVersion,
-        .eventRect = eventRect,
-        ._pad = { 0u, 0u }
+SceneSource SceneSource_3(const GraphicsImage *sceneImage, u64 sceneVersion, Rect eventRect)
+{
+    SceneSource s;
+    memset(&s, 0, sizeof(SceneSource));
+    s.sceneImage = sceneImage;
+    s.sceneVersion = sceneVersion;
+    s.eventRect = eventRect;
+    return s;
+}
+
+static bool sourceIsSoftwareDriver(const Graphics *g)
+{
+    string name = Graphics_driverName(g);
+    return name != nullptr && name[0] == 's' && name[1] == 'o' && name[2] == 'f' && name[3] == 't';
+}
+
+static Graphics *s_imgCachedGraphics = nullptr;
+static u32 s_imgCachedShader = 0u;
+
+static u32 sourceEnsureImageShader(Graphics *g)
+{
+    if (s_imgCachedGraphics == g && s_imgCachedShader != 0u)
+        return s_imgCachedShader;
+
+    static string paths[4] = {
+        "vex/graphvex/compositor/shader/msl/collage_image.metal",
+        "worktree/vex/graphvex/compositor/shader/msl/collage_image.metal",
+        "shader/msl/collage_image.metal",
+        "/Users/vexgraph/~v/worktree/vex/graphvex/compositor/shader/msl/collage_image.metal"
     };
+    u32 id = 0u;
+    for (u32 i = 0u; i < 4u && id == 0u; i++)
+        id = Graphics_registerRender(g, paths[i], "collage_image_vert:collage_image_frag");
+    if (id != 0u) {
+        s_imgCachedGraphics = g;
+        s_imgCachedShader = id;
+    }
+    return id;
+}
+
+bool Compositor_loadImageFile(Graphics *g, VideoArena *arena, string path,
+                              u32 maxDimension, GraphicsImage *outImage)
+{
+    if (!g || !arena || !path || !outImage)
+        return false;
+
+    u8 *pixels = nullptr;
+    u32 w = 0u;
+    u32 h = 0u;
+    if (!Compositor_decodeImageRgba8(path, maxDimension, &pixels, &w, &h))
+        return false;
+
+    GraphicsImage img = GraphicsImage(g, arena, w, h, PIXEL_FORMAT_RGBA8_UNORM);
+    if (!GraphicsImage_isValid(&img)) {
+        Compositor_freeDecodedRgba8(pixels);
+        return false;
+    }
+
+    const VideoPool *pool = Graphics_pool(g);
+    u8 *dst = (u8*) VideoMemory_map(pool, GraphicsImage_data(&img));
+    if (!dst) {
+        Compositor_freeDecodedRgba8(pixels);
+        return false;
+    }
+
+    u32 dstStride = GraphicsImage_strideBytes(&img);
+    bytes rowBytes = (bytes) w * 4u;
+    for (u32 y = 0u; y < h; y++)
+        memcpy(dst + (bytes) y * (bytes) dstStride, pixels + (bytes) y * rowBytes, rowBytes);
+
+    Compositor_freeDecodedRgba8(pixels);
+    *outImage = img;
+    return true;
+}
+
+static f32 srcSrgbToLinear(f32 c)
+{
+    return c <= 0.04045f ? c / 12.92f : powf((c + 0.055f) / 1.055f, 2.4f);
+}
+
+static f32 srcLinearToSrgb(f32 c)
+{
+    if (c < 0.0f)
+        c = 0.0f;
+
+    if (c > 1.0f)
+        c = 1.0f;
+
+    return c <= 0.0031308f ? c * 12.92f : 1.055f * powf(c, 1.0f / 2.4f) - 0.055f;
+}
+
+static u8 srcFloatToU8(f32 v)
+{
+    if (v <= 0.0f)
+        return 0u;
+
+    if (v >= 1.0f)
+        return 255u;
+
+    return (u8) (v * 255.0f + 0.5f);
+}
+
+static f32 srcClamp(f32 v, f32 lo, f32 hi)
+{
+    return v < lo ? lo : (v > hi ? hi : v);
+}
+
+static f32 srcSdRoundedBox(f32 px, f32 py, f32 bx, f32 by,
+                           f32 tl, f32 tr, f32 br, f32 bl)
+{
+    f32 r = (px > 0.0f) ? ((py > 0.0f) ? br : tr) : ((py > 0.0f) ? bl : tl);
+    f32 maxR = bx < by ? bx : by;
+    r = srcClamp(r, 0.0f, maxR);
+    f32 qx = fabsf(px) - bx + r;
+    f32 qy = fabsf(py) - by + r;
+    f32 mx = qx > 0.0f ? qx : 0.0f;
+    f32 my = qy > 0.0f ? qy : 0.0f;
+    f32 inside = qx > qy ? qx : qy;
+    if (inside > 0.0f)
+        inside = 0.0f;
+
+    return inside + sqrtf(mx * mx + my * my) - r;
+}
+
+static bool sourceSwDrawImage(const VideoPool *pool, const GraphicsImage *target,
+                              const GraphicsImage *src, ImagePrim p)
+{
+    u8 *dst = (u8*) VideoMemory_map(pool, GraphicsImage_data(target));
+    const u8 *sbuf = (const u8*) VideoMemory_map(pool, GraphicsImage_data(src));
+    if (!dst || !sbuf)
+        return false;
+
+    u32 dw = GraphicsImage_width(target);
+    u32 dh = GraphicsImage_height(target);
+    u32 dStride = GraphicsImage_strideBytes(target);
+    u32 sw = GraphicsImage_width(src);
+    u32 sh = GraphicsImage_height(src);
+    u32 sStride = GraphicsImage_strideBytes(src);
+    if (dw == 0u || dh == 0u || sw == 0u || sh == 0u)
+        return true;
+
+    bool hasClip = p.clipX1 > p.clipX0 && p.clipY1 > p.clipY0;
+    bool hasRad = p.radiusTL > 0.0f || p.radiusTR > 0.0f || p.radiusBR > 0.0f || p.radiusBL > 0.0f;
+    f32 op = srcClamp(p.opacity, 0.0f, 1.0f);
+
+    for (u32 y = 0u; y < dh; y++) {
+        f32 py = (f32) y + 0.5f;
+        if (hasClip && (py < p.clipY0 || py > p.clipY1))
+            continue;
+
+        for (u32 x = 0u; x < dw; x++) {
+            f32 px = (f32) x + 0.5f;
+            if (hasClip && (px < p.clipX0 || px > p.clipX1))
+                continue;
+
+            f32 lx = px;
+            f32 ly = py;
+            if (fabsf(p.rotXRad) > 1e-5f || fabsf(p.rotYRad) > 1e-5f) {
+                f32 cx = cosf(p.rotXRad);
+                f32 sxr = sinf(p.rotXRad);
+                f32 cy = cosf(p.rotYRad);
+                f32 syr = sinf(p.rotYRad);
+                f32 cz = cosf(p.rotationRad);
+                f32 sz = sinf(p.rotationRad);
+                f32 r00 = cy * cz;
+                f32 r01 = sxr * syr * cz - cx * sz;
+                f32 r02 = cx * syr * cz + sxr * sz;
+                f32 r10 = cy * sz;
+                f32 r11 = sxr * syr * sz + cx * cz;
+                f32 r12 = cx * syr * sz - sxr * cz;
+                f32 r20 = -syr;
+                f32 r21 = sxr * cy;
+                f32 r22 = cx * cy;
+                f32 d = p.perspective > 1.0f ? p.perspective : 900.0f;
+                f32 u = px - p.pivotX;
+                f32 v = py - p.pivotY;
+                f32 denom = r22 * d - r02 * u - r12 * v;
+                if (fabsf(denom) < 1e-4f)
+                    continue;
+                f32 t = (r22 * d) / denom;
+                if (t <= 0.0f)
+                    continue;
+                f32 wx = t * u;
+                f32 wy = t * v;
+                f32 wz = d * (1.0f - t);
+                lx = p.pivotX + r00 * wx + r10 * wy + r20 * wz;
+                ly = p.pivotY + r01 * wx + r11 * wy + r21 * wz;
+            } else if (fabsf(p.rotationRad) > 1e-5f) {
+                f32 dx = px - p.pivotX;
+                f32 dy = py - p.pivotY;
+                f32 c = cosf(-p.rotationRad);
+                f32 s = sinf(-p.rotationRad);
+                lx = p.pivotX + dx * c - dy * s;
+                ly = p.pivotY + dx * s + dy * c;
+            }
+
+            if (lx < p.x || lx > p.x + p.width || ly < p.y || ly > p.y + p.height)
+                continue;
+
+            f32 cov = 1.0f;
+            if (hasRad) {
+                f32 hx = p.width * 0.5f;
+                f32 hy = p.height * 0.5f;
+                f32 dist = srcSdRoundedBox(lx - (p.x + hx), ly - (p.y + hy), hx, hy,
+                                           p.radiusTL, p.radiusTR, p.radiusBR, p.radiusBL);
+                cov = srcClamp(0.5f - dist, 0.0f, 1.0f);
+                if (cov <= 1e-4f)
+                    continue;
+            }
+
+            f32 u = p.uvX + ((lx - p.x) / p.width) * p.uvW;
+            f32 v = p.uvY + ((ly - p.y) / p.height) * p.uvH;
+            i32 sx = (i32) (srcClamp(u, 0.0f, 1.0f) * (f32) (sw - 1u) + 0.5f);
+            i32 sy = (i32) (srcClamp(v, 0.0f, 1.0f) * (f32) (sh - 1u) + 0.5f);
+            bytes soff = (bytes) sy * (bytes) sStride + (bytes) sx * 4u;
+            f32 sa = ((f32) sbuf[soff + 3u] / 255.0f) * cov * op;
+            if (sa <= 1e-5f)
+                continue;
+
+            f32 sr = srcSrgbToLinear((f32) sbuf[soff + 0u] / 255.0f) * sa;
+            f32 sg = srcSrgbToLinear((f32) sbuf[soff + 1u] / 255.0f) * sa;
+            f32 sb = srcSrgbToLinear((f32) sbuf[soff + 2u] / 255.0f) * sa;
+
+            bytes doff = (bytes) y * (bytes) dStride + (bytes) x * 4u;
+            f32 da = (f32) dst[doff + 3u] / 255.0f;
+            f32 dr = srcSrgbToLinear((f32) dst[doff + 0u] / 255.0f) * da;
+            f32 dg = srcSrgbToLinear((f32) dst[doff + 1u] / 255.0f) * da;
+            f32 db = srcSrgbToLinear((f32) dst[doff + 2u] / 255.0f) * da;
+
+            f32 invSa = 1.0f - sa;
+            f32 oa = srcClamp(sa + da * invSa, 0.0f, 1.0f);
+            f32 invOa = oa > 1e-6f ? 1.0f / oa : 0.0f;
+            dst[doff + 0u] = srcFloatToU8(srcLinearToSrgb((sr + dr * invSa) * invOa));
+            dst[doff + 1u] = srcFloatToU8(srcLinearToSrgb((sg + dg * invSa) * invOa));
+            dst[doff + 2u] = srcFloatToU8(srcLinearToSrgb((sb + db * invSa) * invOa));
+            dst[doff + 3u] = srcFloatToU8(oa);
+        }
+    }
+
+    return true;
+}
+
+bool Compositor_drawImageTransform(Graphics *g, VideoArena *arena, GraphicsImage *target,
+                                   const GraphicsImage *src, Rect bounds, CornerRadius radius,
+                                   f32 opacity, f32 rotXRad, f32 rotYRad, f32 rotZRad,
+                                   f32 perspective, f32 pivotX, f32 pivotY,
+                                   Rect clip, u32 fitMode)
+{
+    if (!g || !arena || !GraphicsImage_isValid(target) || !GraphicsImage_isValid(src))
+        return false;
+
+    if (bounds.width <= 0.0f || bounds.height <= 0.0f || opacity <= 0.0f)
+        return true;
+
+    f32 sw = (f32) GraphicsImage_width(src);
+    f32 sh = (f32) GraphicsImage_height(src);
+    if (sw <= 0.0f || sh <= 0.0f)
+        return true;
+
+    f32 dx = bounds.x;
+    f32 dy = bounds.y;
+    f32 dw = bounds.width;
+    f32 dh = bounds.height;
+    f32 uvX = 0.0f;
+    f32 uvY = 0.0f;
+    f32 uvW = 1.0f;
+    f32 uvH = 1.0f;
+
+    if (fitMode == 1u) {
+        f32 sAspect = sw / sh;
+        f32 dAspect = dw / dh;
+        if (sAspect > dAspect) {
+            f32 fitH = dw / sAspect;
+            dy += (dh - fitH) * 0.5f;
+            dh = fitH;
+        } else {
+            f32 fitW = dh * sAspect;
+            dx += (dw - fitW) * 0.5f;
+            dw = fitW;
+        }
+    } else if (fitMode == 2u) {
+        f32 sAspect = sw / sh;
+        f32 dAspect = dw / dh;
+        if (sAspect > dAspect) {
+            uvW = dAspect / sAspect;
+            uvX = (1.0f - uvW) * 0.5f;
+        } else {
+            uvH = sAspect / dAspect;
+            uvY = (1.0f - uvH) * 0.5f;
+        }
+    } else if (fitMode == 3u) {
+        uvX = 0.0f;
+        uvY = 0.0f;
+        uvW = 1.0f;
+        uvH = 1.0f;
+    } else if (fitMode == 0u || (fitMode >= 4u && fitMode <= 11u)) {
+        f32 ax = 0.0f;
+        f32 ay = 0.0f;
+        if (fitMode == 4u || fitMode == 7u || fitMode == 10u)
+            ax = 0.5f;
+        else if (fitMode == 5u || fitMode == 8u || fitMode == 11u)
+            ax = 1.0f;
+
+        if (fitMode == 6u || fitMode == 7u || fitMode == 8u)
+            ay = 0.5f;
+        else if (fitMode == 9u || fitMode == 10u || fitMode == 11u)
+            ay = 1.0f;
+
+        if (sw > dw) {
+            uvW = dw / sw;
+            uvX = (1.0f - uvW) * ax;
+        } else {
+            dx = bounds.x + (dw - sw) * ax;
+            dw = sw;
+            uvX = 0.0f;
+            uvW = 1.0f;
+        }
+
+        if (sh > dh) {
+            uvH = dh / sh;
+            uvY = (1.0f - uvH) * ay;
+        } else {
+            dy = bounds.y + (dh - sh) * ay;
+            dh = sh;
+            uvY = 0.0f;
+            uvH = 1.0f;
+        }
+    }
+
+    ImagePrim prim;
+    memset(&prim, 0, sizeof(ImagePrim));
+    prim.x = dx;
+    prim.y = dy;
+    prim.width = dw;
+    prim.height = dh;
+    prim.uvX = uvX;
+    prim.uvY = uvY;
+    prim.uvW = uvW;
+    prim.uvH = uvH;
+    prim.radiusTL = radius.topLeft;
+    prim.radiusTR = radius.topRight;
+    prim.radiusBR = radius.bottomRight;
+    prim.radiusBL = radius.bottomLeft;
+    if (clip.width > 0.0f && clip.height > 0.0f) {
+        prim.clipX0 = clip.x;
+        prim.clipY0 = clip.y;
+        prim.clipX1 = clip.x + clip.width;
+        prim.clipY1 = clip.y + clip.height;
+    }
+    prim.opacity = opacity;
+    prim.rotationRad = rotZRad;
+    prim.pivotX = pivotX;
+    prim.pivotY = pivotY;
+    prim.rotXRad = rotXRad;
+    prim.rotYRad = rotYRad;
+    prim.perspective = perspective;
+
+    if (sourceIsSoftwareDriver(g)) {
+        if (!Graphics_submit(g))
+            return false;
+
+        return sourceSwDrawImage(Graphics_pool(g), target, src, prim);
+    }
+
+    u32 shaderId = sourceEnsureImageShader(g);
+    if (shaderId == 0u)
+        return false;
+
+    vpointer primAddr = VideoArena_alloc(arena, sizeof(ImagePrim), 32u);
+    if (primAddr == 0u || !VideoMemory_write(Graphics_pool(g), primAddr, &prim, sizeof(ImagePrim)))
+        return false;
+
+    ImagePassUniform u;
+    memset(&u, 0, sizeof(ImagePassUniform));
+    u.dstWidth = GraphicsImage_width(target);
+    u.dstHeight = GraphicsImage_height(target);
+    u.dstStrideBytes = GraphicsImage_strideBytes(target);
+    u.srcWidth = GraphicsImage_width(src);
+    u.srcHeight = GraphicsImage_height(src);
+    u.srcStrideBytes = GraphicsImage_strideBytes(src);
+
+    vpointer uAddr = VideoArena_alloc(arena, sizeof(ImagePassUniform), 32u);
+    if (uAddr == 0u || !VideoMemory_write(Graphics_pool(g), uAddr, &u, sizeof(ImagePassUniform)))
+        return false;
+
+    Graphics_setTarget(g, target);
+    return Graphics_drawWithSource(g, shaderId, src, primAddr, 0u, 1u, uAddr, sizeof(ImagePassUniform));
+}
+
+bool Compositor_drawImage(Graphics *g, VideoArena *arena, GraphicsImage *target,
+                          const GraphicsImage *src, Rect bounds, CornerRadius radius,
+                          f32 opacity, f32 rotationRad, f32 pivotX, f32 pivotY,
+                          Rect clip, u32 fitMode)
+{
+    return Compositor_drawImageTransform(g, arena, target, src, bounds, radius,
+                                        opacity, 0.0f, 0.0f, rotationRad, 0.0f,
+                                        pivotX, pivotY, clip, fitMode);
 }
