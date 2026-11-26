@@ -1,0 +1,172 @@
+#include <metal_stdlib>
+using namespace metal;
+
+struct ImagePrim {
+    float x;
+    float y;
+    float width;
+    float height;
+    float uvX;
+    float uvY;
+    float uvW;
+    float uvH;
+    float radiusTL;
+    float radiusTR;
+    float radiusBR;
+    float radiusBL;
+    float clipX0;
+    float clipY0;
+    float clipX1;
+    float clipY1;
+    float opacity;
+    float rotationRad;
+    float pivotX;
+    float pivotY;
+    float rotXRad;
+    float rotYRad;
+    float perspective;
+    uint _pad0;
+};
+
+struct ImagePassUniform {
+    uint dstWidth;
+    uint dstHeight;
+    uint dstStrideBytes;
+    uint srcWidth;
+    uint srcHeight;
+    uint srcStrideBytes;
+    uint _pad0;
+    uint _pad1;
+};
+
+static inline float imgSrgbToLinear(float c) {
+    return c <= 0.04045f ? c / 12.92f : pow((c + 0.055f) / 1.055f, 2.4f);
+}
+
+static inline float imgSdRoundedBox(float2 p, float2 b, float tl, float tr, float br, float bl) {
+    float r = (p.x > 0.0f) ? ((p.y > 0.0f) ? br : tr) : ((p.y > 0.0f) ? bl : tl);
+    float maxR = min(b.x, b.y);
+    r = clamp(r, 0.0f, maxR);
+    float2 q = abs(p) - b + float2(r);
+    return min(max(q.x, q.y), 0.0f) + length(max(q, float2(0.0f))) - r;
+}
+
+static inline float4 imgReadLinearPremul(device const uchar *src, uint strideBytes, uint x, uint y) {
+    ulong off = ulong(y) * ulong(strideBytes) + ulong(x) * 4ul;
+    float a = float(src[off + 3]) / 255.0f;
+    float r = imgSrgbToLinear(float(src[off + 0]) / 255.0f) * a;
+    float g = imgSrgbToLinear(float(src[off + 1]) / 255.0f) * a;
+    float b = imgSrgbToLinear(float(src[off + 2]) / 255.0f) * a;
+    return float4(r, g, b, a);
+}
+
+static inline float4 imgSampleBilinear(device const uchar *src,
+                                       constant ImagePassUniform &u,
+                                       float2 uv) {
+    if (u.srcWidth == 0u || u.srcHeight == 0u) return float4(0.0f);
+    float fx = clamp(uv.x * float(u.srcWidth) - 0.5f, 0.0f, float(u.srcWidth - 1u));
+    float fy = clamp(uv.y * float(u.srcHeight) - 0.5f, 0.0f, float(u.srcHeight - 1u));
+    uint x0 = uint(floor(fx));
+    uint y0 = uint(floor(fy));
+    uint x1 = min(x0 + 1u, u.srcWidth - 1u);
+    uint y1 = min(y0 + 1u, u.srcHeight - 1u);
+    float tx = fx - float(x0);
+    float ty = fy - float(y0);
+
+    float4 c00 = imgReadLinearPremul(src, u.srcStrideBytes, x0, y0);
+    float4 c10 = imgReadLinearPremul(src, u.srcStrideBytes, x1, y0);
+    float4 c01 = imgReadLinearPremul(src, u.srcStrideBytes, x0, y1);
+    float4 c11 = imgReadLinearPremul(src, u.srcStrideBytes, x1, y1);
+    return mix(mix(c00, c10, tx), mix(c01, c11, tx), ty);
+}
+
+struct ImageVertOut {
+    float4 position [[position]];
+    float2 worldPos;
+    float2 localPos;
+    float2 uv;
+    uint instanceId [[flat]];
+};
+
+vertex ImageVertOut collage_image_vert(uint vid [[vertex_id]],
+                                       uint iid [[instance_id]],
+                                       device const ImagePrim *prims [[buffer(0)]],
+                                       constant ImagePassUniform &u [[buffer(1)]]) {
+    ImageVertOut out;
+    out.instanceId = iid;
+    ImagePrim p = prims[iid];
+    if (p.width <= 0.0f || p.height <= 0.0f || u.dstWidth == 0u || u.dstHeight == 0u) {
+        out.position = float4(-2.0f, -2.0f, 0.0f, 1.0f);
+        out.worldPos = float2(0.0f);
+        out.localPos = float2(0.0f);
+        out.uv = float2(0.0f);
+        return out;
+    }
+
+    float sx = (vid & 1u) ? 1.0f : 0.0f;
+    float sy = (vid & 2u) ? 1.0f : 0.0f;
+    float2 localCorner = float2(p.x + sx * p.width, p.y + sy * p.height);
+    float2 worldCorner = localCorner;
+    float w = 1.0f;
+    if (abs(p.rotXRad) > 1e-5f || abs(p.rotYRad) > 1e-5f || abs(p.rotationRad) > 1e-5f) {
+        float2 d = localCorner - float2(p.pivotX, p.pivotY);
+        float cx = cos(p.rotXRad);
+        float sxr = sin(p.rotXRad);
+        float y1 = d.y * cx;
+        float z1 = d.y * sxr;
+        float cy = cos(p.rotYRad);
+        float syr = sin(p.rotYRad);
+        float x2 = d.x * cy + z1 * syr;
+        float z2 = -d.x * syr + z1 * cy;
+        float cz = cos(p.rotationRad);
+        float sz = sin(p.rotationRad);
+        float x3 = x2 * cz - y1 * sz;
+        float y3 = x2 * sz + y1 * cz;
+        if (abs(p.rotXRad) > 1e-5f || abs(p.rotYRad) > 1e-5f) {
+            float persp = (p.perspective > 1.0f) ? p.perspective : 900.0f;
+            float denom = max(persp - z2, 1.0f);
+            w = denom / persp;
+            worldCorner = float2(p.pivotX + x3 / w, p.pivotY + y3 / w);
+        } else {
+            worldCorner = float2(p.pivotX + x3, p.pivotY + y3);
+        }
+    }
+
+    float ndcX = (worldCorner.x / float(u.dstWidth)) * 2.0f - 1.0f;
+    float ndcY = 1.0f - (worldCorner.y / float(u.dstHeight)) * 2.0f;
+    out.position = float4(ndcX * w, ndcY * w, 0.0f, w);
+    out.worldPos = worldCorner;
+    out.localPos = localCorner;
+    out.uv = float2(p.uvX + sx * p.uvW, p.uvY + sy * p.uvH);
+    return out;
+}
+
+fragment float4 collage_image_frag(ImageVertOut in [[stage_in]],
+                                   device const ImagePrim *prims [[buffer(0)]],
+                                   constant ImagePassUniform &u [[buffer(1)]],
+                                   device const uchar *src [[buffer(2)]]) {
+    ImagePrim p = prims[in.instanceId];
+    float wx = in.position.x;
+    float wy = in.position.y;
+    if (p.clipX1 > p.clipX0 && p.clipY1 > p.clipY0) {
+        if (wx < p.clipX0 || wx > p.clipX1 || wy < p.clipY0 || wy > p.clipY1) {
+            discard_fragment();
+        }
+    }
+
+    float cov = 1.0f;
+    if (p.radiusTL > 0.0f || p.radiusTR > 0.0f || p.radiusBR > 0.0f || p.radiusBL > 0.0f) {
+        float2 halfSize = float2(p.width * 0.5f, p.height * 0.5f);
+        float2 center = float2(p.x + halfSize.x, p.y + halfSize.y);
+        float dist = imgSdRoundedBox(in.localPos - center, halfSize,
+                                     p.radiusTL, p.radiusTR, p.radiusBR, p.radiusBL);
+        cov = clamp(0.5f - dist, 0.0f, 1.0f);
+        if (cov <= 1e-4f) discard_fragment();
+    }
+
+    float4 col = imgSampleBilinear(src, u, in.uv);
+    float mult = cov * clamp(p.opacity, 0.0f, 1.0f);
+    col *= mult;
+    if (col.a <= 1e-5f) discard_fragment();
+    return col;
+}
