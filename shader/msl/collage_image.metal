@@ -45,7 +45,7 @@ struct ImagePassUniform {
     uint srcWidth;
     uint srcHeight;
     uint srcStrideBytes;
-    uint _pad0;
+    uint srcFormat;
     uint _pad1;
 };
 
@@ -61,8 +61,23 @@ static inline float imgSdRoundedBox(float2 p, float2 b, float tl, float tr, floa
     return min(max(q.x, q.y), 0.0f) + length(max(q, float2(0.0f))) - r;
 }
 
-static inline float4 imgReadLinearPremul(device const uchar *src, uint strideBytes, uint x, uint y) {
-    ulong off = ulong(y) * ulong(strideBytes) + ulong(x) * 4ul;
+static inline float4 imgReadLinearPremul(device const uchar *src,
+                                         constant ImagePassUniform &u,
+                                         uint x, uint y) {
+    if (u.srcFormat == 1u) {
+        ulong yOff = ulong(y) * ulong(u.srcStrideBytes) + ulong(x);
+        ulong uvBase = ulong(u.srcHeight) * ulong(u.srcStrideBytes);
+        uint uvW = (u.srcWidth + 1u) >> 1u;
+        ulong uvOff = uvBase + ulong(y >> 1u) * ulong(uvW * 2u) + ulong((x >> 1u) * 2u);
+        float yVal = max(float(src[yOff]) - 16.0f, 0.0f) * (1.0f / 219.0f);
+        float cb = (float(src[uvOff + 0u]) - 128.0f) * (1.0f / 224.0f);
+        float cr = (float(src[uvOff + 1u]) - 128.0f) * (1.0f / 224.0f);
+        float rSrgb = clamp(yVal + 1.5748f * cr, 0.0f, 1.0f);
+        float gSrgb = clamp(yVal - 0.187324f * cb - 0.468124f * cr, 0.0f, 1.0f);
+        float bSrgb = clamp(yVal + 1.8556f * cb, 0.0f, 1.0f);
+        return float4(imgSrgbToLinear(rSrgb), imgSrgbToLinear(gSrgb), imgSrgbToLinear(bSrgb), 1.0f);
+    }
+    ulong off = ulong(y) * ulong(u.srcStrideBytes) + ulong(x) * 4ul;
     float a = float(src[off + 3]) / 255.0f;
     float r = imgSrgbToLinear(float(src[off + 0]) / 255.0f) * a;
     float g = imgSrgbToLinear(float(src[off + 1]) / 255.0f) * a;
@@ -83,10 +98,10 @@ static inline float4 imgSampleBilinear(device const uchar *src,
     float tx = fx - float(x0);
     float ty = fy - float(y0);
 
-    float4 c00 = imgReadLinearPremul(src, u.srcStrideBytes, x0, y0);
-    float4 c10 = imgReadLinearPremul(src, u.srcStrideBytes, x1, y0);
-    float4 c01 = imgReadLinearPremul(src, u.srcStrideBytes, x0, y1);
-    float4 c11 = imgReadLinearPremul(src, u.srcStrideBytes, x1, y1);
+    float4 c00 = imgReadLinearPremul(src, u, x0, y0);
+    float4 c10 = imgReadLinearPremul(src, u, x1, y0);
+    float4 c01 = imgReadLinearPremul(src, u, x0, y1);
+    float4 c11 = imgReadLinearPremul(src, u, x1, y1);
     return mix(mix(c00, c10, tx), mix(c01, c11, tx), ty);
 }
 
