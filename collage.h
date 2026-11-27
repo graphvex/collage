@@ -7,8 +7,9 @@
  * Checked out at `graphvex/compositor/`; public class prefix stays `Compositor*`.
  * Tier: core. Owns rect-first forward composition, graphics language vocabulary,
  * paint/shape coverage, SDF text, elements, sources (including SceneSource),
- * isolated groups, ordered filter stacks, damage, independent scheduling, and
- * presentation. Never includes meld, darling, hotcwap or driver headers.
+ * isolated groups, ordered filter stacks, damage, and independent scheduling
+ * over CompositeSurface (extending graphvex Surface). Never presents to the
+ * screen and never includes meld, darling, hotcwap or driver headers.
  */
 
 #include "vex.h"
@@ -34,7 +35,7 @@
 #define ID_COLLAGE_COMPOSITOR_IMAGE   0x0150u
 #define ID_COLLAGE_DAMAGE_REGION      0x0151u
 #define ID_COLLAGE_SCHEDULER          0x0152u
-#define ID_COLLAGE_PRESENTER          0x0153u
+#define ID_COLLAGE_COMPOSITE_SURFACE  0x0153u
 
 #include "rect/rect.h"
 #include "lang/lang.h"
@@ -47,6 +48,6 @@
 #include "compose/compose.h"
 #include "damage/damage.h"
 #include "schedule/schedule.h"
-#include "present/present.h"
+#include "compose/composite_surface.h"
 
 #endif
