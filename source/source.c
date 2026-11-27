@@ -1,7 +1,8 @@
 /** source/source.c -- SceneSource, disk image loading, and GPU textured-quad rendering. */
 
 #include "vex.h"
-#include "source/source.h"
+#include "source/source_internal.h"
+#include "nio/compositor_memory.h"
 
 #include <math.h>
 #include <string.h>
@@ -47,6 +48,11 @@ static bool sourceIsSoftwareDriver(const Graphics *g)
 
 static Graphics *s_imgCachedGraphics = nullptr;
 static u32 s_imgCachedShader = 0u;
+
+static f32 srcClamp(f32 v, f32 lo, f32 hi)
+{
+    return v < lo ? lo : (v > hi ? hi : v);
+}
 
 static u32 sourceEnsureImageShader(Graphics *g)
 {
@@ -104,6 +110,230 @@ bool Compositor_loadImageFile(Graphics *g, VideoArena *arena, string path,
     return true;
 }
 
+;;GETTER
+static GraphicsImage *animFramesField(const AnimatedImage *a)
+{
+    return a ? (*a).frames : nullptr;
+}
+;;SETTER
+static fn animSetFramesField(AnimatedImage *a, GraphicsImage *f)
+{
+    if (a)
+        (*a).frames = f;
+}
+;;GETTER
+static u32 *animDelaysField(const AnimatedImage *a)
+{
+    return a ? (*a).delaysMs : nullptr;
+}
+;;SETTER
+static fn animSetDelaysField(AnimatedImage *a, u32 *d)
+{
+    if (a)
+        (*a).delaysMs = d;
+}
+;;GETTER
+static u32 animCountField(const AnimatedImage *a)
+{
+    return a ? (*a).frameCount : 0u;
+}
+;;SETTER
+static fn animSetCountField(AnimatedImage *a, u32 n)
+{
+    if (a)
+        (*a).frameCount = n;
+}
+;;GETTER
+static u32 animWidthField(const AnimatedImage *a)
+{
+    return a ? (*a).width : 0u;
+}
+;;SETTER
+static fn animSetSizeFields(AnimatedImage *a, u32 w, u32 h)
+{
+    if (!a)
+        return;
+    (*a).width = w;
+    (*a).height = h;
+}
+;;GETTER
+static u32 animHeightField(const AnimatedImage *a)
+{
+    return a ? (*a).height : 0u;
+}
+
+AnimatedImage *Compositor_loadAnimatedImageFile(Graphics *g, VideoArena *arena,
+                                                string path, u32 maxDimension)
+{
+    if (!g || !arena || !path)
+        return nullptr;
+
+    u8 **rawFrames = nullptr;
+    u32 *rawDelays = nullptr;
+    u32 count = 0u;
+    u32 w = 0u;
+    u32 h = 0u;
+    if (!Compositor_decodeGifFrames(path, maxDimension, &rawFrames, &rawDelays, &count, &w, &h))
+        return nullptr;
+
+    AnimatedImage *anim = (AnimatedImage*) MemoryArena_alloc(Compositor_arena(), 0, sizeof(AnimatedImage));
+    GraphicsImage *frames = (GraphicsImage*) MemoryArena_alloc(Compositor_arena(), 0, (bytes) count * sizeof(GraphicsImage));
+    u32 *delays = (u32*) MemoryArena_alloc(Compositor_arena(), 0, (bytes) count * sizeof(u32));
+    if (!anim || !frames || !delays) {
+        MemoryArena_free(Compositor_arena(), anim);
+        MemoryArena_free(Compositor_arena(), frames);
+        MemoryArena_free(Compositor_arena(), delays);
+        Compositor_freeDecodedGifFrames(rawFrames, rawDelays, count);
+        return nullptr;
+    }
+
+    memset(anim, 0, sizeof(AnimatedImage));
+    memset(frames, 0, (bytes) count * sizeof(GraphicsImage));
+    const VideoPool *pool = Graphics_pool(g);
+    u32 validCount = 0u;
+    for (u32 i = 0u; i < count; i++) {
+        GraphicsImage img = GraphicsImage(g, arena, w, h, PIXEL_FORMAT_RGBA8_UNORM);
+        if (!GraphicsImage_isValid(&img))
+            continue;
+        u8 *dst = (u8*) VideoMemory_map(pool, GraphicsImage_data(&img));
+        if (!dst)
+            continue;
+        u32 stride = GraphicsImage_strideBytes(&img);
+        bytes rowBytes = (bytes) w * 4u;
+        for (u32 y = 0u; y < h; y++)
+            memcpy(dst + (bytes) y * (bytes) stride, rawFrames[i] + (bytes) y * rowBytes, rowBytes);
+        frames[validCount] = img;
+        delays[validCount] = rawDelays[i];
+        validCount = validCount + 1u;
+    }
+    Compositor_freeDecodedGifFrames(rawFrames, rawDelays, count);
+
+    if (validCount == 0u) {
+        MemoryArena_free(Compositor_arena(), delays);
+        MemoryArena_free(Compositor_arena(), frames);
+        MemoryArena_free(Compositor_arena(), anim);
+        return nullptr;
+    }
+
+    animSetFramesField(anim, frames);
+    animSetDelaysField(anim, delays);
+    animSetCountField(anim, validCount);
+    animSetSizeFields(anim, w, h);
+    return anim;
+}
+
+AnimatedImage *Compositor_proceduralAnimatedImage(Graphics *g, VideoArena *arena,
+                                                    u32 width, u32 height, u32 frameCount)
+{
+    if (!g || !arena || width == 0u || height == 0u)
+        return nullptr;
+
+    u32 count = frameCount > 0u ? frameCount : 16u;
+    if (count > 120u)
+        count = 120u;
+
+    AnimatedImage *anim = (AnimatedImage*) MemoryArena_alloc(Compositor_arena(), 0, sizeof(AnimatedImage));
+    GraphicsImage *frames = (GraphicsImage*) MemoryArena_alloc(Compositor_arena(), 0, (bytes) count * sizeof(GraphicsImage));
+    u32 *delays = (u32*) MemoryArena_alloc(Compositor_arena(), 0, (bytes) count * sizeof(u32));
+    if (!anim || !frames || !delays) {
+        MemoryArena_free(Compositor_arena(), anim);
+        MemoryArena_free(Compositor_arena(), frames);
+        MemoryArena_free(Compositor_arena(), delays);
+        return nullptr;
+    }
+
+    memset(anim, 0, sizeof(AnimatedImage));
+    memset(frames, 0, (bytes) count * sizeof(GraphicsImage));
+    const VideoPool *pool = Graphics_pool(g);
+
+    for (u32 f = 0u; f < count; f++) {
+        GraphicsImage img = GraphicsImage(g, arena, width, height, PIXEL_FORMAT_RGBA8_UNORM);
+        if (!GraphicsImage_isValid(&img))
+            continue;
+        u8 *dst = (u8*) VideoMemory_map(pool, GraphicsImage_data(&img));
+        if (!dst)
+            continue;
+        u32 stride = GraphicsImage_strideBytes(&img);
+        f32 phase = ((f32) f / (f32) count) * 6.2831853f;
+        f32 orbX = (f32) width * (0.5f + 0.28f * cosf(phase));
+        f32 orbY = (f32) height * (0.5f + 0.28f * sinf(phase * 2.0f));
+        for (u32 y = 0u; y < height; y++) {
+            u8 *row = dst + (bytes) y * (bytes) stride;
+            for (u32 x = 0u; x < width; x++) {
+                f32 u = (f32) x / (f32) width;
+                f32 v = (f32) y / (f32) height;
+                f32 dx = (f32) x - orbX;
+                f32 dy = (f32) y - orbY;
+                f32 dist = sqrtf(dx * dx + dy * dy);
+                f32 ring = 0.5f + 0.5f * sinf(dist * 0.14f - phase * 2.0f);
+                f32 glow = expf(-(dx * dx + dy * dy) / ((f32) width * (f32) height * 0.08f));
+                f32 rf = 0.12f + 0.45f * ring + 0.43f * glow;
+                f32 gf = 0.18f + 0.42f * (1.0f - v) + 0.40f * glow;
+                f32 bf = 0.35f + 0.45f * u + 0.20f * ring;
+                bytes off = (bytes) x * 4u;
+                row[off + 0u] = (u8) (srcClamp(rf, 0.0f, 1.0f) * 255.0f);
+                row[off + 1u] = (u8) (srcClamp(gf, 0.0f, 1.0f) * 255.0f);
+                row[off + 2u] = (u8) (srcClamp(bf, 0.0f, 1.0f) * 255.0f);
+                row[off + 3u] = 255u;
+            }
+        }
+        frames[f] = img;
+        delays[f] = 45u;
+    }
+
+    animSetFramesField(anim, frames);
+    animSetDelaysField(anim, delays);
+    animSetCountField(anim, count);
+    animSetSizeFields(anim, width, height);
+    return anim;
+}
+
+;;DECONSTRUCT
+fn AnimatedImage_destroy(AnimatedImage *anim)
+{
+    if (!anim)
+        return;
+
+    MemoryArena_free(Compositor_arena(), animDelaysField(anim));
+    MemoryArena_free(Compositor_arena(), animFramesField(anim));
+    MemoryArena_free(Compositor_arena(), anim);
+}
+
+u32 AnimatedImage_frameCount(const AnimatedImage *anim)
+{
+    return animCountField(anim);
+}
+
+u32 AnimatedImage_frameDelayMs(const AnimatedImage *anim, u32 index)
+{
+    u32 n = animCountField(anim);
+    u32 *d = animDelaysField(anim);
+    if (!anim || !d || index >= n)
+        return 100u;
+
+    return d[index] > 0u ? d[index] : 100u;
+}
+
+GraphicsImage AnimatedImage_frame(const AnimatedImage *anim, u32 index)
+{
+    u32 n = animCountField(anim);
+    GraphicsImage *f = animFramesField(anim);
+    if (!anim || !f || n == 0u)
+        return GraphicsImage();
+
+    return f[index % n];
+}
+
+u32 AnimatedImage_width(const AnimatedImage *anim)
+{
+    return animWidthField(anim);
+}
+
+u32 AnimatedImage_height(const AnimatedImage *anim)
+{
+    return animHeightField(anim);
+}
+
 static f32 srcSrgbToLinear(f32 c)
 {
     return c <= 0.04045f ? c / 12.92f : powf((c + 0.055f) / 1.055f, 2.4f);
@@ -129,11 +359,6 @@ static u8 srcFloatToU8(f32 v)
         return 255u;
 
     return (u8) (v * 255.0f + 0.5f);
-}
-
-static f32 srcClamp(f32 v, f32 lo, f32 hi)
-{
-    return v < lo ? lo : (v > hi ? hi : v);
 }
 
 static f32 srcSdRoundedBox(f32 px, f32 py, f32 bx, f32 by,
@@ -278,14 +503,35 @@ static bool sourceSwDrawImage(const VideoPool *pool, const GraphicsImage *target
             f32 v = p.uvY + ((ly - p.y) / p.height) * p.uvH;
             i32 sx = (i32) (srcClamp(u, 0.0f, 1.0f) * (f32) (sw - 1u) + 0.5f);
             i32 sy = (i32) (srcClamp(v, 0.0f, 1.0f) * (f32) (sh - 1u) + 0.5f);
-            bytes soff = (bytes) sy * (bytes) sStride + (bytes) sx * 4u;
-            f32 sa = ((f32) sbuf[soff + 3u] / 255.0f) * cov * op;
+            f32 sa = 0.0f;
+            f32 sr = 0.0f;
+            f32 sg = 0.0f;
+            f32 sb = 0.0f;
+            if (GraphicsImage_format(src) == PIXEL_FORMAT_NV12) {
+                bytes yOff = (bytes) sy * (bytes) sStride + (bytes) sx;
+                bytes uvBase = (bytes) sh * (bytes) sStride;
+                u32 uvW = (sw + 1u) / 2u;
+                bytes uvOff = uvBase + (bytes) (sy / 2) * (bytes) (uvW * 2u) + (bytes) ((sx / 2) * 2);
+                f32 yv = ((f32) sbuf[yOff] - 16.0f) / 219.0f;
+                if (yv < 0.0f)
+                    yv = 0.0f;
+                f32 cb = ((f32) sbuf[uvOff + 0u] - 128.0f) / 224.0f;
+                f32 cr = ((f32) sbuf[uvOff + 1u] - 128.0f) / 224.0f;
+                sa = cov * op;
+                sr = srcSrgbToLinear(srcClamp(yv + 1.5748f * cr, 0.0f, 1.0f)) * sa;
+                sg = srcSrgbToLinear(srcClamp(yv - 0.187324f * cb - 0.468124f * cr, 0.0f, 1.0f)) * sa;
+                sb = srcSrgbToLinear(srcClamp(yv + 1.8556f * cb, 0.0f, 1.0f)) * sa;
+            } else {
+                bytes soff = (bytes) sy * (bytes) sStride + (bytes) sx * 4u;
+                sa = ((f32) sbuf[soff + 3u] / 255.0f) * cov * op;
+                if (sa <= 1e-5f)
+                    continue;
+                sr = srcSrgbToLinear((f32) sbuf[soff + 0u] / 255.0f) * sa;
+                sg = srcSrgbToLinear((f32) sbuf[soff + 1u] / 255.0f) * sa;
+                sb = srcSrgbToLinear((f32) sbuf[soff + 2u] / 255.0f) * sa;
+            }
             if (sa <= 1e-5f)
                 continue;
-
-            f32 sr = srcSrgbToLinear((f32) sbuf[soff + 0u] / 255.0f) * sa;
-            f32 sg = srcSrgbToLinear((f32) sbuf[soff + 1u] / 255.0f) * sa;
-            f32 sb = srcSrgbToLinear((f32) sbuf[soff + 2u] / 255.0f) * sa;
 
             bytes doff = (bytes) y * (bytes) dStride + (bytes) x * 4u;
             f32 da = (f32) dst[doff + 3u] / 255.0f;
@@ -449,6 +695,7 @@ static bool sourceDrawImageInternal(Graphics *g, VideoArena *arena, GraphicsImag
     u.srcWidth = GraphicsImage_width(src);
     u.srcHeight = GraphicsImage_height(src);
     u.srcStrideBytes = GraphicsImage_strideBytes(src);
+    u.srcFormat = GraphicsImage_format(src) == PIXEL_FORMAT_NV12 ? 1u : 0u;
 
     vpointer uAddr = VideoArena_alloc(arena, sizeof(ImagePassUniform), 32u);
     if (uAddr == 0u || !VideoMemory_write(Graphics_pool(g), uAddr, &u, sizeof(ImagePassUniform)))

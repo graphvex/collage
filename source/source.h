@@ -30,6 +30,10 @@ typedef struct SceneSource {
 
 _Static_assert(sizeof(SceneSource) == 64, "SceneSource obeys 32-byte multiple (64B)");
 
+;;CLASSNAME("AnimatedImage")
+
+typedef struct AnimatedImage AnimatedImage;
+
 ;;CLASSNAME("ImagePrim")
 
 /**
@@ -93,7 +97,7 @@ typedef struct ImagePassUniform {
     u32 srcWidth;
     u32 srcHeight;
     u32 srcStrideBytes;
-    u32 _pad0;
+    u32 srcFormat;
     u32 _pad1;
 } ImagePassUniform;
 
@@ -105,6 +109,18 @@ SceneSource SceneSource_3(const GraphicsImage *sceneImage, u64 sceneVersion, Rec
 /** Decodes an image file (PNG/JPEG/WebP) from disk into a VideoArena GraphicsImage. */
 bool Compositor_loadImageFile(Graphics *g, VideoArena *arena, string path,
                               u32 maxDimension, GraphicsImage *outImage);
+
+/** Decodes an animated GIF/multi-frame image from disk into VideoArena frames. */
+AnimatedImage *Compositor_loadAnimatedImageFile(Graphics *g, VideoArena *arena,
+                                                string path, u32 maxDimension);
+AnimatedImage *Compositor_proceduralAnimatedImage(Graphics *g, VideoArena *arena,
+                                                    u32 width, u32 height, u32 frameCount);
+fn AnimatedImage_destroy(AnimatedImage *anim);
+u32 AnimatedImage_frameCount(const AnimatedImage *anim);
+u32 AnimatedImage_frameDelayMs(const AnimatedImage *anim, u32 index);
+GraphicsImage AnimatedImage_frame(const AnimatedImage *anim, u32 index);
+u32 AnimatedImage_width(const AnimatedImage *anim);
+u32 AnimatedImage_height(const AnimatedImage *anim);
 
 /**
  * Draws src into target with bilinear scaling, fit mode (0=native, 1=contain,
@@ -127,5 +143,9 @@ bool Compositor_drawImageMatrix(Graphics *g, VideoArena *arena, GraphicsImage *t
 bool Compositor_decodeImageRgba8(string path, u32 maxDimension,
                                  u8 **outPixels, u32 *outWidth, u32 *outHeight);
 fn Compositor_freeDecodedRgba8(u8 *pixels);
+bool Compositor_decodeGifFrames(string path, u32 maxDimension,
+                                u8 ***outFrames, u32 **outDelaysMs,
+                                u32 *outCount, u32 *outWidth, u32 *outHeight);
+fn Compositor_freeDecodedGifFrames(u8 **frames, u32 *delaysMs, u32 count);
 
 #endif
