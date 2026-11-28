@@ -570,7 +570,7 @@ static bool sourceDrawImageInternal(Graphics *g, CompositorArena *arena, Image *
                                     const Image *src, Rect bounds, CornerRadius radius,
                                     f32 opacity, f32 rotXRad, f32 rotYRad, f32 rotZRad,
                                     f32 perspective, f32 pivotX, f32 pivotY,
-                                    const f32 h[9], Rect clip, u32 fitMode)
+                                    const f32 h[9], Rect clip, CollageClip roundedClip, u32 fitMode)
 {
     if (!g || !arena || !Image_isValid(target) || !Image_isValid(src))
         return false;
@@ -681,9 +681,28 @@ static bool sourceDrawImageInternal(Graphics *g, CompositorArena *arena, Image *
     prim.rotYRad = rotYRad;
     prim.perspective = perspective;
     if (h) {
-        prim.flags = IMAGE_PRIM_MATRIX;
+        prim.flags |= IMAGE_PRIM_MATRIX;
         for (u32 k = 0u; k < 9u; k++)
             prim.h[k] = h[k];
+    }
+    if ((roundedClip.flags & COLLAGE_CLIP_ACTIVE) != 0u &&
+        (roundedClip.flags & (COLLAGE_CLIP_ROUNDED | COLLAGE_CLIP_MATRIX)) != 0u) {
+        prim.clipLocalX = roundedClip.bounds.x;
+        prim.clipLocalY = roundedClip.bounds.y;
+        prim.clipLocalW = roundedClip.bounds.width;
+        prim.clipLocalH = roundedClip.bounds.height;
+        prim.clipRadiusTL = roundedClip.radius.topLeft;
+        prim.clipRadiusTR = roundedClip.radius.topRight;
+        prim.clipRadiusBR = roundedClip.radius.bottomRight;
+        prim.clipRadiusBL = roundedClip.radius.bottomLeft;
+        if ((roundedClip.flags & COLLAGE_CLIP_ROUNDED) != 0u)
+            prim.flags |= IMAGE_PRIM_CLIP_ROUNDED;
+
+        if ((roundedClip.flags & COLLAGE_CLIP_MATRIX) != 0u) {
+            prim.flags |= IMAGE_PRIM_CLIP_MATRIX;
+            for (u32 k = 0u; k < 9u; k++)
+                prim.clipInvH[k] = roundedClip.invH[k];
+        }
     }
 
     if (sourceIsSoftwareDriver(g)) {
@@ -733,7 +752,7 @@ bool Compositor_drawImageTransform(Graphics *g, CompositorArena *arena, Image *t
 {
     return sourceDrawImageInternal(g, arena, target, src, bounds, radius,
                                    opacity, rotXRad, rotYRad, rotZRad,
-                                   perspective, pivotX, pivotY, nullptr, clip, fitMode);
+                                   perspective, pivotX, pivotY, nullptr, clip, CollageClip_0(), fitMode);
 }
 
 bool Compositor_drawImageMatrix(Graphics *g, CompositorArena *arena, Image *target,
@@ -742,7 +761,17 @@ bool Compositor_drawImageMatrix(Graphics *g, CompositorArena *arena, Image *targ
 {
     return sourceDrawImageInternal(g, arena, target, src, bounds, radius,
                                    opacity, 0.0f, 0.0f, 0.0f,
-                                   0.0f, 0.0f, 0.0f, h, clip, fitMode);
+                                   0.0f, 0.0f, 0.0f, h, clip, CollageClip_0(), fitMode);
+}
+
+bool Compositor_drawImageClipped(Graphics *g, CompositorArena *arena, Image *target,
+                                 const Image *src, Rect bounds, CornerRadius radius,
+                                 f32 opacity, const f32 h[9], Rect clip,
+                                 CollageClip roundedClip, u32 fitMode)
+{
+    return sourceDrawImageInternal(g, arena, target, src, bounds, radius,
+                                   opacity, 0.0f, 0.0f, 0.0f,
+                                   0.0f, 0.0f, 0.0f, h, clip, roundedClip, fitMode);
 }
 
 bool Compositor_drawImage(Graphics *g, CompositorArena *arena, Image *target,

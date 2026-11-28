@@ -51,7 +51,9 @@ typedef struct AnimatedImage AnimatedImage;
  * f32 perspective                  - perspective distance in pixels (default 900)
  * u32 _pad0                        - alignment padding to 96 bytes
  */
-#define IMAGE_PRIM_MATRIX (1u << 0)
+#define IMAGE_PRIM_MATRIX       (1u << 0)
+#define IMAGE_PRIM_CLIP_ROUNDED (1u << 1)
+#define IMAGE_PRIM_CLIP_MATRIX  (1u << 2)
 
 typedef struct ImagePrim {
     f32 x;
@@ -79,10 +81,19 @@ typedef struct ImagePrim {
     f32 perspective;
     f32 h[9];
     u32 flags;
-    u32 _pad[7];
+    f32 clipLocalX;
+    f32 clipLocalY;
+    f32 clipLocalW;
+    f32 clipLocalH;
+    f32 clipRadiusTL;
+    f32 clipRadiusTR;
+    f32 clipRadiusBR;
+    f32 clipRadiusBL;
+    f32 clipInvH[9];
+    u32 _pad[6];
 } ImagePrim;
 
-_Static_assert(sizeof(ImagePrim) == 160, "ImagePrim obeys 32-byte multiple (160B)");
+_Static_assert(sizeof(ImagePrim) == 224, "ImagePrim obeys 32-byte multiple (224B)");
 
 /**
  * Uniform block uploaded for collage_image.metal textured-quad passes.
@@ -140,6 +151,10 @@ bool Compositor_drawImageTransform(Graphics *g, CompositorArena *arena, Image *t
 bool Compositor_drawImageMatrix(Graphics *g, CompositorArena *arena, Image *target,
                                 const Image *src, Rect bounds, CornerRadius radius,
                                 f32 opacity, const f32 h[9], Rect clip, u32 fitMode);
+bool Compositor_drawImageClipped(Graphics *g, CompositorArena *arena, Image *target,
+                                 const Image *src, Rect bounds, CornerRadius radius,
+                                 f32 opacity, const f32 h[9], Rect clip,
+                                 CollageClip roundedClip, u32 fitMode);
 
 /** Platform image decode hooks implemented in source_cocoa.m on Apple platforms. */
 bool Compositor_decodeImageRgba8(string path, u32 maxDimension,
