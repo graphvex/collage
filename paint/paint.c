@@ -23,6 +23,7 @@ struct RectBatch {
     u32 count;
     u32 capacity;
     u32 _pad;
+    CollageClip activeClip;
 };
 
 ;;DEFINITION
@@ -79,6 +80,22 @@ static fn RectBatch_setCapacityField(RectBatch *b, u32 v)
     if (b)
         (*b).capacity = v;
 }
+;;GETTER
+static CollageClip RectBatch_clipField(const RectBatch *b)
+{
+    if (!b)
+        return CollageClip_0();
+
+    return (*b).activeClip;
+}
+;;SETTER
+static fn RectBatch_setClipField(RectBatch *b, CollageClip clip)
+{
+    if (!b)
+        return;
+
+    (*b).activeClip = clip;
+}
 
 /** ---------------------------------------------------------------- Lifecycle */
 
@@ -122,9 +139,23 @@ fn RectBatch_destroy(RectBatch *batch) {
     MemoryArena_free(Graphvex_arena(), batch);
 }
 
-fn RectBatch_reset(RectBatch *batch) {
-    if (batch)
-        RectBatch_setCountField(batch, 0u);
+fn RectBatch_reset(RectBatch *batch)
+{
+    if (!batch)
+        return;
+
+    RectBatch_setCountField(batch, 0u);
+    RectBatch_setClipField(batch, CollageClip_0());
+}
+
+fn RectBatch_setClip(RectBatch *batch, CollageClip clip)
+{
+    RectBatch_setClipField(batch, clip);
+}
+
+fn RectBatch_clearClip(RectBatch *batch)
+{
+    RectBatch_setClipField(batch, CollageClip_0());
 }
 
 u32 RectBatch_count(const RectBatch *batch) {
@@ -153,14 +184,44 @@ static bool rectBatchGrow(RectBatch *batch, u32 needed) {
     return true;
 }
 
-bool RectBatch_push(RectBatch *batch, RectPrim prim) {
+static RectPrim rectApplyActiveClip(RectPrim p, CollageClip clip)
+{
+    if ((clip.flags & COLLAGE_CLIP_ACTIVE) == 0u)
+        return p;
+
+    if ((clip.flags & (COLLAGE_CLIP_ROUNDED | COLLAGE_CLIP_MATRIX)) == 0u)
+        return p;
+
+    p.clipLocalX = clip.bounds.x;
+    p.clipLocalY = clip.bounds.y;
+    p.clipLocalW = clip.bounds.width;
+    p.clipLocalH = clip.bounds.height;
+    p.clipRadiusTL = clip.radius.topLeft;
+    p.clipRadiusTR = clip.radius.topRight;
+    p.clipRadiusBR = clip.radius.bottomRight;
+    p.clipRadiusBL = clip.radius.bottomLeft;
+    if ((clip.flags & COLLAGE_CLIP_ROUNDED) != 0u)
+        p.flags |= RECT_PRIM_CLIP_ROUNDED;
+
+    if ((clip.flags & COLLAGE_CLIP_MATRIX) != 0u) {
+        p.flags |= RECT_PRIM_CLIP_MATRIX;
+        for (u32 i = 0u; i < 9u; i++)
+            p.clipInvH[i] = clip.invH[i];
+    }
+    return p;
+}
+
+bool RectBatch_push(RectBatch *batch, RectPrim prim)
+{
     if (!batch)
         return false;
+
     u32 count = RectBatch_countField(batch);
     if (!rectBatchGrow(batch, count + 1u))
         return false;
+
     RectPrim *items = RectBatch_items(batch);
-    items[count] = prim;
+    items[count] = rectApplyActiveClip(prim, RectBatch_clipField(batch));
     RectBatch_setCountField(batch, count + 1u);
     return true;
 }
@@ -832,6 +893,29 @@ static bool rectSwRenderPass(const ImagePool *pool, const Image *target,
                 if (hasClip && (px < r.clipX0 || px > r.clipX1))
                     continue;
 
+                f32 clipCov = 1.0f;
+                if ((r.flags & (RECT_PRIM_CLIP_ROUNDED | RECT_PRIM_CLIP_MATRIX)) != 0u &&
+                    r.clipLocalW > 0.0f && r.clipLocalH > 0.0f) {
+                    f32 clx = px;
+                    f32 cly = py;
+                    if ((r.flags & RECT_PRIM_CLIP_MATRIX) != 0u) {
+                        f32 chw = r.clipInvH[6] * px + r.clipInvH[7] * py + r.clipInvH[8];
+                        if (fabsf(chw) < 1e-5f)
+                            continue;
+                        clx = (r.clipInvH[0] * px + r.clipInvH[1] * py + r.clipInvH[2]) / chw;
+                        cly = (r.clipInvH[3] * px + r.clipInvH[4] * py + r.clipInvH[5]) / chw;
+                    }
+                    f32 chx = r.clipLocalW * 0.5f;
+                    f32 chy = r.clipLocalH * 0.5f;
+                    f32 cdist = rectSdRoundedBox(clx - (r.clipLocalX + chx), cly - (r.clipLocalY + chy),
+                                                 chx, chy,
+                                                 r.clipRadiusTL, r.clipRadiusTR,
+                                                 r.clipRadiusBR, r.clipRadiusBL);
+                    clipCov = rectClamp(0.5f - cdist, 0.0f, 1.0f);
+                    if (clipCov <= 1e-4f)
+                        continue;
+                }
+
                 f32 lx = px;
                 f32 ly = py;
                 if (hasMatrix) {
@@ -873,7 +957,7 @@ static bool rectSwRenderPass(const ImagePool *pool, const Image *target,
                 bytes off = rowOff + (bytes) x * 4u;
 
                 if (isShadow) {
-                    f32 cov = dist <= 0.0f ? 1.0f : expf(-(dist * dist) * invTwoSigmaSq);
+                    f32 cov = (dist <= 0.0f ? 1.0f : expf(-(dist * dist) * invTwoSigmaSq)) * clipCov;
                     if (cov <= 1e-4f)
                         continue;
                     f32 da = (f32) dst[off + 3u] / 255.0f;
@@ -893,7 +977,7 @@ static bool rectSwRenderPass(const ImagePool *pool, const Image *target,
                     continue;
                 }
 
-                f32 outerCov = rectClamp(0.5f - dist, 0.0f, 1.0f);
+                f32 outerCov = rectClamp(0.5f - dist, 0.0f, 1.0f) * clipCov;
                 if (outerCov <= 0.0f)
                     continue;
 

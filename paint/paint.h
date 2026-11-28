@@ -98,10 +98,12 @@ Gradient Gradient_addStop(Gradient grad, f32 position, u32 colorRGBA);
 ;;CLASSNAME("RectPrim")
 
 typedef enum RectPrimFlags {
-    RECT_PRIM_NONE     = 0u,
-    RECT_PRIM_SHADOW   = 1u << 0,
-    RECT_PRIM_MATRIX   = 1u << 1,
-    RECT_PRIM_GRADIENT = 1u << 2
+    RECT_PRIM_NONE         = 0u,
+    RECT_PRIM_SHADOW       = 1u << 0,
+    RECT_PRIM_MATRIX       = 1u << 1,
+    RECT_PRIM_GRADIENT     = 1u << 2,
+    RECT_PRIM_CLIP_ROUNDED = 1u << 3,
+    RECT_PRIM_CLIP_MATRIX  = 1u << 4
 } RectPrimFlags;
 
 typedef struct RectPrim {
@@ -141,10 +143,19 @@ typedef struct RectPrim {
     f32 gradCenterX;
     f32 gradCenterY;
     f32 gradRadius;
-    u32 _pad[6];
+    f32 clipLocalX;
+    f32 clipLocalY;
+    f32 clipLocalW;
+    f32 clipLocalH;
+    f32 clipRadiusTL;
+    f32 clipRadiusTR;
+    f32 clipRadiusBR;
+    f32 clipRadiusBL;
+    f32 clipInvH[9];
+    u32 _pad[5];
 } RectPrim;
 
-_Static_assert(sizeof(RectPrim) == 224, "RectPrim obeys 32-byte multiple (224B)");
+_Static_assert(sizeof(RectPrim) == 288, "RectPrim obeys 32-byte multiple (288B)");
 
 ;;CLASSNAME("RectBatch")
 
@@ -173,6 +184,8 @@ RectBatch *RectBatch_1(u32 initialCapacity);
 #define RectBatch(...) CONSTRUCTOR_DISPATCH(RectBatch, __VA_ARGS__)
 fn RectBatch_destroy(RectBatch *batch);
 fn RectBatch_reset(RectBatch *batch);
+fn RectBatch_setClip(RectBatch *batch, CollageClip clip);
+fn RectBatch_clearClip(RectBatch *batch);
 u32 RectBatch_count(const RectBatch *batch);
 
 bool RectBatch_push(RectBatch *batch, RectPrim prim);
