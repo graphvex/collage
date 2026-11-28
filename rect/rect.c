@@ -2,6 +2,7 @@
 
 #include "vex.h"
 #include "rect/rect.h"
+#include <string.h>
 
 ;;DEFINITION
 /**
@@ -167,4 +168,49 @@ RectI PixelMapping_toNativeRectI(const PixelMapping *self, Rect logicalRect) {
     i32 x1 = (i32) ceilf((logicalRect.x + logicalRect.width) * scale);
     i32 y1 = (i32) ceilf((logicalRect.y + logicalRect.height) * scale);
     return RectI_4(x0, y0, x1 - x0, y1 - y0);
+}
+
+CollageClip CollageClip_0()
+{
+    CollageClip c;
+    memset(&c, 0, sizeof(CollageClip));
+    return c;
+}
+
+CollageClip CollageClip_rect(Rect bounds)
+{
+    CollageClip c = CollageClip_0();
+    if (bounds.width <= 0.0f || bounds.height <= 0.0f)
+        return c;
+
+    c.bounds = bounds;
+    c.flags = COLLAGE_CLIP_ACTIVE;
+    return c;
+}
+
+CollageClip CollageClip_rounded(Rect bounds, CornerRadius radius)
+{
+    CollageClip c = CollageClip_rect(bounds);
+    if ((c.flags & COLLAGE_CLIP_ACTIVE) == 0u)
+        return c;
+
+    c.radius = radius;
+    if (radius.topLeft > 0.0f || radius.topRight > 0.0f ||
+        radius.bottomRight > 0.0f || radius.bottomLeft > 0.0f) {
+        c.flags |= COLLAGE_CLIP_ROUNDED;
+    }
+    return c;
+}
+
+CollageClip CollageClip_oriented(Rect bounds, CornerRadius radius, const f32 invH[9])
+{
+    CollageClip c = CollageClip_rounded(bounds, radius);
+    if ((c.flags & COLLAGE_CLIP_ACTIVE) == 0u || !invH)
+        return c;
+
+    for (u32 i = 0u; i < 9u; i++)
+        c.invH[i] = invH[i];
+
+    c.flags |= COLLAGE_CLIP_MATRIX;
+    return c;
 }

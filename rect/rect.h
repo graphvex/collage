@@ -75,4 +75,38 @@ PixelMapping PixelMapping_1(f32 backingScaleFactor);
 #define PixelMapping(...) CONSTRUCTOR_DISPATCH(PixelMapping, __VA_ARGS__)
 RectI PixelMapping_toNativeRectI(const PixelMapping *self, Rect logicalRect);
 
+
+;;CLASSNAME("CollageClip")
+
+typedef enum CollageClipFlags {
+    COLLAGE_CLIP_NONE    = 0u,
+    COLLAGE_CLIP_ACTIVE  = 1u << 0,
+    COLLAGE_CLIP_ROUNDED = 1u << 1,
+    COLLAGE_CLIP_MATRIX  = 1u << 2
+} CollageClipFlags;
+
+/**
+ * Rounded and optionally matrix-oriented clipping volume in target pixels.
+ *
+ * Rect bounds         - local clip rect (or screen rect when axis-aligned)
+ * CornerRadius radius - per-corner clip radii in clip-local pixels
+ * f32 invH[9]         - screen-to-clip-local inverse homography when MATRIX set
+ * u32 flags           - CollageClipFlags bitmask
+ * u32 _pad[6]         - alignment padding to 128 bytes
+ */
+typedef struct CollageClip {
+    Rect bounds;
+    CornerRadius radius;
+    f32 invH[9];
+    u32 flags;
+    u32 _pad[6];
+} CollageClip;
+
+_Static_assert(sizeof(CollageClip) == 128, "CollageClip obeys 32-byte multiple (128B)");
+
+CollageClip CollageClip_0();
+CollageClip CollageClip_rect(Rect bounds);
+CollageClip CollageClip_rounded(Rect bounds, CornerRadius radius);
+CollageClip CollageClip_oriented(Rect bounds, CornerRadius radius, const f32 invH[9]);
+
 #endif
