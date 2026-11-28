@@ -62,8 +62,25 @@ static inline float imgSdRoundedBox(float2 p, float2 b, float tl, float tr, floa
 }
 
 static inline float4 imgReadLinearPremul(device const uchar *src,
+                                         texture2d<float, access::read> backingTex0,
+                                         texture2d<float, access::read> backingTex1,
                                          constant ImagePassUniform &u,
                                          uint x, uint y) {
+    if (u.srcFormat == 3u) {
+        float yVal = max(backingTex0.read(uint2(x, y)).r - (16.0f / 255.0f), 0.0f) * (255.0f / 219.0f);
+        float2 uv = backingTex1.read(uint2(x >> 1u, y >> 1u)).rg - float2(128.0f / 255.0f);
+        float cb = uv.x * (255.0f / 224.0f);
+        float cr = uv.y * (255.0f / 224.0f);
+        float rSrgb = clamp(yVal + 1.5748f * cr, 0.0f, 1.0f);
+        float gSrgb = clamp(yVal - 0.187324f * cb - 0.468124f * cr, 0.0f, 1.0f);
+        float bSrgb = clamp(yVal + 1.8556f * cb, 0.0f, 1.0f);
+        return float4(imgSrgbToLinear(rSrgb), imgSrgbToLinear(gSrgb), imgSrgbToLinear(bSrgb), 1.0f);
+    }
+    if (u.srcFormat == 2u) {
+        float4 s = backingTex0.read(uint2(x, y));
+        float a = s.a;
+        return float4(imgSrgbToLinear(s.r) * a, imgSrgbToLinear(s.g) * a, imgSrgbToLinear(s.b) * a, a);
+    }
     if (u.srcFormat == 1u) {
         ulong yOff = ulong(y) * ulong(u.srcStrideBytes) + ulong(x);
         ulong uvBase = ulong(u.srcHeight) * ulong(u.srcStrideBytes);
@@ -86,6 +103,8 @@ static inline float4 imgReadLinearPremul(device const uchar *src,
 }
 
 static inline float4 imgSampleBilinear(device const uchar *src,
+                                       texture2d<float, access::read> backingTex0,
+                                       texture2d<float, access::read> backingTex1,
                                        constant ImagePassUniform &u,
                                        float2 uv) {
     if (u.srcWidth == 0u || u.srcHeight == 0u) return float4(0.0f);
@@ -98,10 +117,10 @@ static inline float4 imgSampleBilinear(device const uchar *src,
     float tx = fx - float(x0);
     float ty = fy - float(y0);
 
-    float4 c00 = imgReadLinearPremul(src, u, x0, y0);
-    float4 c10 = imgReadLinearPremul(src, u, x1, y0);
-    float4 c01 = imgReadLinearPremul(src, u, x0, y1);
-    float4 c11 = imgReadLinearPremul(src, u, x1, y1);
+    float4 c00 = imgReadLinearPremul(src, backingTex0, backingTex1, u, x0, y0);
+    float4 c10 = imgReadLinearPremul(src, backingTex0, backingTex1, u, x1, y0);
+    float4 c01 = imgReadLinearPremul(src, backingTex0, backingTex1, u, x0, y1);
+    float4 c11 = imgReadLinearPremul(src, backingTex0, backingTex1, u, x1, y1);
     return mix(mix(c00, c10, tx), mix(c01, c11, tx), ty);
 }
 
@@ -175,7 +194,9 @@ vertex ImageVertOut collage_image_vert(uint vid [[vertex_id]],
 fragment float4 collage_image_frag(ImageVertOut in [[stage_in]],
                                    device const ImagePrim *prims [[buffer(0)]],
                                    constant ImagePassUniform &u [[buffer(1)]],
-                                   device const uchar *src [[buffer(2)]]) {
+                                   device const uchar *src [[buffer(2)]],
+                                   texture2d<float, access::read> backingTex0 [[texture(0)]],
+                                   texture2d<float, access::read> backingTex1 [[texture(1)]]) {
     ImagePrim p = prims[in.instanceId];
     float wx = in.position.x;
     float wy = in.position.y;
@@ -196,7 +217,7 @@ fragment float4 collage_image_frag(ImageVertOut in [[stage_in]],
         if (cov <= 1e-4f) discard_fragment();
     }
 
-    float4 col = imgSampleBilinear(src, u, in.uv);
+    float4 col = imgSampleBilinear(src, backingTex0, backingTex1, u, in.uv);
     float mult = cov * clamp(p.opacity, 0.0f, 1.0f);
     col *= mult;
     if (col.a <= 1e-5f) discard_fragment();
