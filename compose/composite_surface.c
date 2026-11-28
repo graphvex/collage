@@ -42,8 +42,8 @@ _Static_assert(offsetof(CompositeSurface, base) == 0, "CompositeSurface must inh
  * private  CompositeScheduler scheduler   widget/scene invalidation state
  * private  RectBatch *rectBatch           owns RectBatch, 1:1
  * private  TextBatch *textBatch           owns TextBatch, 1:1
- * private  VideoArena *assetArena         borrows persistent VideoArena, 1:1
- * private  VideoArena *frameArena         borrows active per-frame VideoArena, 1:1
+ * private  CompositorArena *assetArena    borrows persistent CompositorArena, 1:1
+ * private  CompositorArena *frameArena    borrows active per-frame CompositorArena, 1:1
  *
  * --CONSTRUCTORS-------------------------
  * public   CompositeSurface_initInPlace   in-place initializer for Frame
@@ -66,8 +66,8 @@ _Static_assert(offsetof(CompositeSurface, base) == 0, "CompositeSurface must inh
  * public   CompositeSurface_scheduler     mutable CompositeScheduler pointer
  * public   CompositeSurface_rectBatch     owned RectBatch pointer
  * public   CompositeSurface_textBatch     owned TextBatch pointer
- * public   CompositeSurface_assetArena    borrowed asset VideoArena
- * public   CompositeSurface_frameArena    borrowed active frame VideoArena
+ * public   CompositeSurface_assetArena    borrowed asset CompositorArena
+ * public   CompositeSurface_frameArena    borrowed active frame CompositorArena
  * ============================================================================
  */
 
@@ -90,7 +90,13 @@ const Surface *CompositeSurface_surfaceConst(const CompositeSurface *self)
 }
 
 ;;GETTER
-GraphicsImage *CompositeSurface_image(CompositeSurface *self)
+GraphicsBackingImage *CompositeSurface_backing(CompositeSurface *self)
+{
+    return Surface_backing(CompositeSurface_surface(self));
+}
+
+;;GETTER
+Image *CompositeSurface_image(CompositeSurface *self)
 {
     return Surface_image(CompositeSurface_surface(self));
 }
@@ -228,7 +234,7 @@ static fn CompositeSurface_setTextBatchField(CompositeSurface *self, TextBatch *
 }
 
 ;;GETTER
-VideoArena *CompositeSurface_assetArena(const CompositeSurface *self)
+CompositorArena *CompositeSurface_assetArena(const CompositeSurface *self)
 {
     if (!self)
         return nullptr;
@@ -237,7 +243,7 @@ VideoArena *CompositeSurface_assetArena(const CompositeSurface *self)
 }
 
 ;;SETTER
-static fn CompositeSurface_setAssetArenaField(CompositeSurface *self, VideoArena *arena)
+static fn CompositeSurface_setAssetArenaField(CompositeSurface *self, CompositorArena *arena)
 {
     if (!self)
         return;
@@ -246,7 +252,7 @@ static fn CompositeSurface_setAssetArenaField(CompositeSurface *self, VideoArena
 }
 
 ;;GETTER
-VideoArena *CompositeSurface_frameArena(const CompositeSurface *self)
+CompositorArena *CompositeSurface_frameArena(const CompositeSurface *self)
 {
     if (!self)
         return nullptr;
@@ -255,7 +261,7 @@ VideoArena *CompositeSurface_frameArena(const CompositeSurface *self)
 }
 
 ;;SETTER
-static fn CompositeSurface_setFrameArenaField(CompositeSurface *self, VideoArena *arena)
+static fn CompositeSurface_setFrameArenaField(CompositeSurface *self, CompositorArena *arena)
 {
     if (!self)
         return;
@@ -267,7 +273,7 @@ static fn CompositeSurface_setFrameArenaField(CompositeSurface *self, VideoArena
  * Initializes a CompositeSurface in place for embedding at offset 0 inside Frame.
  * @param self          target CompositeSurface storage
  * @param g             borrowed Graphics context
- * @param assetArena    borrowed persistent GPU asset arena
+ * @param assetArena    borrowed persistent GPU asset arena (nullptr uses Compositor_assetArena)
  * @param nativeSurface optional opaque OS surface (may be nullptr until Surface_attach)
  * @param width         initial viewport width in pixels
  * @param height        initial viewport height in pixels
@@ -276,7 +282,7 @@ static fn CompositeSurface_setFrameArenaField(CompositeSurface *self, VideoArena
  * @return true on success, false on allocation or argument failure
  */
 bool CompositeSurface_initInPlace(CompositeSurface *self, Graphics *g,
-                                  VideoArena *assetArena, any nativeSurface,
+                                  CompositorArena *assetArena, any nativeSurface,
                                   u32 width, u32 height, PixelFormat format,
                                   f32 backingScale)
 {
@@ -286,6 +292,10 @@ bool CompositeSurface_initInPlace(CompositeSurface *self, Graphics *g,
     memset(self, 0, sizeof(CompositeSurface));
     if (!Surface_initInPlace(CompositeSurface_surface(self), g, nativeSurface, width, height, format))
         return false;
+
+    CompositorArena *effAsset = assetArena ? assetArena : Compositor_assetArena();
+    if (effAsset)
+        (discard) Graphics_attachPool(g, ImageArena_pool(effAsset));
 
     RectBatch *rb = RectBatch(COMPOSITE_SURFACE_INIT_RECTS);
     TextBatch *tb = TextBatch(COMPOSITE_SURFACE_INIT_GLYPHS);
@@ -302,7 +312,7 @@ bool CompositeSurface_initInPlace(CompositeSurface *self, Graphics *g,
     CompositeSurface_setSchedulerField(self, CompositeScheduler());
     CompositeSurface_setRectBatchField(self, rb);
     CompositeSurface_setTextBatchField(self, tb);
-    CompositeSurface_setAssetArenaField(self, assetArena);
+    CompositeSurface_setAssetArenaField(self, effAsset);
     CompositeSurface_setFrameArenaField(self, nullptr);
     return true;
 }
@@ -382,7 +392,7 @@ fn CompositeSurface_markComposed(CompositeSurface *self)
  * Begins direct painting onto the reused Surface: updates viewport/backing
  * dimensions without rebuilding, binds frameArena, and clears Surface in place.
  * @param self       target CompositeSurface
- * @param frameArena active per-frame VideoArena for uniforms and instances
+ * @param frameArena active per-frame CompositorArena for uniforms and instances
  * @param viewportW  active window viewport width in pixels
  * @param viewportH  active window viewport height in pixels
  * @param backingW   reusable OS backing surface width in pixels
@@ -390,7 +400,7 @@ fn CompositeSurface_markComposed(CompositeSurface *self)
  * @param clearRGBA  packed RGBA8 background clear color
  * @return true on success, false on invalid handles or clear failure
  */
-bool CompositeSurface_beginFrame(CompositeSurface *self, VideoArena *frameArena,
+bool CompositeSurface_beginFrame(CompositeSurface *self, CompositorArena *frameArena,
                                  u32 viewportW, u32 viewportH,
                                  u32 backingW, u32 backingH,
                                  u32 clearRGBA)
@@ -399,6 +409,10 @@ bool CompositeSurface_beginFrame(CompositeSurface *self, VideoArena *frameArena,
         return false;
 
     Surface *surf = CompositeSurface_surface(self);
+    Graphics *g = Surface_graphics(surf);
+    if (g)
+        (discard) Graphics_attachPool(g, ImageArena_pool(frameArena));
+
     if (!Surface_resize(surf, viewportW, viewportH, backingW, backingH))
         return false;
 
@@ -407,17 +421,17 @@ bool CompositeSurface_beginFrame(CompositeSurface *self, VideoArena *frameArena,
 }
 
 /**
- * Begins an offscreen VideoPool-backed composite pass (used when filter scopes
+ * Begins an offscreen ImagePool-backed composite pass (used when filter scopes
  * or offscreen capture require a linear GraphicsImage target).
  * @param self       target CompositeSurface
- * @param frameArena active per-frame VideoArena
+ * @param frameArena active per-frame CompositorArena
  * @param width      target width in pixels
  * @param height     target height in pixels
  * @param clearRGBA  packed RGBA8 background clear color
  * @param outBoard   receives the allocated GraphicsImage target
  * @return true on success, false on allocation or clear failure
  */
-bool CompositeSurface_beginOffscreen(CompositeSurface *self, VideoArena *frameArena,
+bool CompositeSurface_beginOffscreen(CompositeSurface *self, CompositorArena *frameArena,
                                      u32 width, u32 height,
                                      u32 clearRGBA, GraphicsImage *outBoard)
 {
@@ -428,12 +442,13 @@ bool CompositeSurface_beginOffscreen(CompositeSurface *self, VideoArena *frameAr
     if (!g)
         return false;
 
+    (discard) Graphics_attachPool(g, ImageArena_pool(frameArena));
     CompositeSurface_setFrameArenaField(self, frameArena);
     GraphicsImage board = GraphicsImage(g, frameArena, width, height, PIXEL_FORMAT_RGBA8_UNORM);
     if (!GraphicsImage_isValid(&board))
         return false;
 
     *outBoard = board;
-    Graphics_setTarget(g, outBoard);
+    Graphics_setTarget(g, GraphicsImage_image(outBoard));
     return Graphics_clear(g, clearRGBA);
 }

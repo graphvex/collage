@@ -157,7 +157,7 @@ static bool Compositor_isSoftwareDriver(const Graphics *g) {
 /**
  * Runs one horizontal or vertical box-blur pass on CPU for the software-uma fallback.
  * Never called when a GPU driver such as Metal is active.
- * @param pool     backing VideoPool
+ * @param pool     backing ImagePool
  * @param dst      destination GraphicsImage
  * @param src      source GraphicsImage
  * @param u        blur pass dimensions, offsets, and radius
@@ -209,10 +209,23 @@ static fn Compositor_sampleLinearBilinear(const u8 *buf, u32 stride, f32 fx, f32
     }
 }
 
-static bool Compositor_swBlurPass(const VideoPool *pool, const GraphicsImage *dst,
+static u8 *compMapBuffer(const ImagePool *primary, const ImagePool *aux, const GraphicsImage *img)
+{
+    vpointer addr = GraphicsImage_data(img);
+    if (addr == 0u)
+        return nullptr;
+
+    u8 *p = primary ? (u8*) ImageMemory_map(primary, addr) : nullptr;
+    if (!p && aux)
+        p = (u8*) ImageMemory_map(aux, addr);
+
+    return p;
+}
+
+static bool Compositor_swBlurPass(const ImagePool *pool, const ImagePool *aux, const GraphicsImage *dst,
                                   const GraphicsImage *src, CollageBlurUniform u, bool vertical) {
-    u8 *dstBase = (u8*) VideoMemory_map(pool, GraphicsImage_data(dst));
-    const u8 *srcBase = (const u8*) VideoMemory_map(pool, GraphicsImage_data(src));
+    u8 *dstBase = compMapBuffer(pool, aux, dst);
+    const u8 *srcBase = compMapBuffer(pool, aux, src);
     if (!dstBase || !srcBase)
         return false;
     i32 r = u.radius > 0 ? u.radius : 0;
@@ -242,10 +255,10 @@ static bool Compositor_swBlurPass(const VideoPool *pool, const GraphicsImage *ds
     return true;
 }
 
-static bool Compositor_swGaussianPass(const VideoPool *pool, const GraphicsImage *dst,
+static bool Compositor_swGaussianPass(const ImagePool *pool, const ImagePool *aux, const GraphicsImage *dst,
                                       const GraphicsImage *src, CollageBlurUniform u, bool vertical) {
-    u8 *dstBase = (u8*) VideoMemory_map(pool, GraphicsImage_data(dst));
-    const u8 *srcBase = (const u8*) VideoMemory_map(pool, GraphicsImage_data(src));
+    u8 *dstBase = compMapBuffer(pool, aux, dst);
+    const u8 *srcBase = compMapBuffer(pool, aux, src);
     if (!dstBase || !srcBase)
         return false;
     i32 r = u.radius > 0 ? u.radius : 0;
@@ -284,10 +297,10 @@ static bool Compositor_swGaussianPass(const VideoPool *pool, const GraphicsImage
     return true;
 }
 
-static bool Compositor_swKawaseDown(const VideoPool *pool, const GraphicsImage *dst,
+static bool Compositor_swKawaseDown(const ImagePool *pool, const ImagePool *aux, const GraphicsImage *dst,
                                     const GraphicsImage *src, CollageKawaseUniform u) {
-    u8 *dstBase = (u8*) VideoMemory_map(pool, GraphicsImage_data(dst));
-    const u8 *srcBase = (const u8*) VideoMemory_map(pool, GraphicsImage_data(src));
+    u8 *dstBase = compMapBuffer(pool, aux, dst);
+    const u8 *srcBase = compMapBuffer(pool, aux, src);
     if (!dstBase || !srcBase)
         return false;
     f32 scaleX = (f32) u.srcWidth / (f32) (u.dstWidth > 0u ? u.dstWidth : 1u);
@@ -313,10 +326,10 @@ static bool Compositor_swKawaseDown(const VideoPool *pool, const GraphicsImage *
     return true;
 }
 
-static bool Compositor_swKawaseUp(const VideoPool *pool, const GraphicsImage *dst,
+static bool Compositor_swKawaseUp(const ImagePool *pool, const ImagePool *aux, const GraphicsImage *dst,
                                   const GraphicsImage *src, CollageKawaseUniform u) {
-    u8 *dstBase = (u8*) VideoMemory_map(pool, GraphicsImage_data(dst));
-    const u8 *srcBase = (const u8*) VideoMemory_map(pool, GraphicsImage_data(src));
+    u8 *dstBase = compMapBuffer(pool, aux, dst);
+    const u8 *srcBase = compMapBuffer(pool, aux, src);
     if (!dstBase || !srcBase)
         return false;
     f32 scaleX = (f32) u.srcWidth / (f32) (u.dstWidth > 0u ? u.dstWidth : 1u);
@@ -346,10 +359,10 @@ static bool Compositor_swKawaseUp(const VideoPool *pool, const GraphicsImage *ds
     return true;
 }
 
-static bool Compositor_swKawasePass(const VideoPool *pool, const GraphicsImage *dst,
+static bool Compositor_swKawasePass(const ImagePool *pool, const ImagePool *aux, const GraphicsImage *dst,
                                     const GraphicsImage *src, CollageKawaseUniform u) {
-    u8 *dstBase = (u8*) VideoMemory_map(pool, GraphicsImage_data(dst));
-    const u8 *srcBase = (const u8*) VideoMemory_map(pool, GraphicsImage_data(src));
+    u8 *dstBase = compMapBuffer(pool, aux, dst);
+    const u8 *srcBase = compMapBuffer(pool, aux, src);
     if (!dstBase || !srcBase)
         return false;
     f32 o = u.offset + 0.5f;
@@ -375,16 +388,16 @@ static bool Compositor_swKawasePass(const VideoPool *pool, const GraphicsImage *
 /**
  * Runs linear-light premultiplied source-over blending on CPU for software-uma.
  * Never called when a GPU driver such as Metal is active.
- * @param pool backing VideoPool
+ * @param pool backing ImagePool
  * @param dst  destination GraphicsImage modified in place
  * @param src  source GraphicsImage blended over dst
  * @param u    blend dimensions, placement offset, and optional clip rect
  * @return true on success, false if either buffer cannot be mapped
  */
-static bool Compositor_swBlendOver(const VideoPool *pool, const GraphicsImage *dst,
+static bool Compositor_swBlendOver(const ImagePool *pool, const ImagePool *aux, const GraphicsImage *dst,
                                    const GraphicsImage *src, CollageBlendUniform u) {
-    u8 *dstBase = VideoMemory_map(pool, GraphicsImage_data(dst));
-    const u8 *srcBase = VideoMemory_map(pool, GraphicsImage_data(src));
+    u8 *dstBase = compMapBuffer(pool, aux, dst);
+    const u8 *srcBase = compMapBuffer(pool, aux, src);
     if (!dstBase || !srcBase)
         return false;
     bool hasClip = u.clipX1 > u.clipX0 && u.clipY1 > u.clipY0;
@@ -422,7 +435,7 @@ static bool Compositor_swBlendOver(const VideoPool *pool, const GraphicsImage *d
  * expanded output image of size (srcWidth + 2*radius) x (srcHeight + 2*radius).
  * Dispatches GPU compute kernels on Metal and falls back to CPU on software-uma.
  * @param g           active Graphics context
- * @param arena       per-frame VideoArena for intermediate and output images
+ * @param arena       per-frame ImageArena for intermediate and output images
  * @param blurHShader registered horizontal blur compute shader ID
  * @param blurVShader registered vertical blur compute shader ID
  * @param src         source GraphicsImage to blur
@@ -430,7 +443,7 @@ static bool Compositor_swBlendOver(const VideoPool *pool, const GraphicsImage *d
  * @param outBlurred  output blurred GraphicsImage handle
  * @return true on success, false on allocation or dispatch failure
  */
-static bool Compositor_runSeparableBlur(Graphics *g, VideoArena *arena,
+static bool Compositor_runSeparableBlur(Graphics *g, CompositorArena *arena,
                                         u32 blurHShader, u32 blurVShader,
                                         const GraphicsImage *src, u32 radius,
                                         GraphicsImage *outBlurred) {
@@ -438,6 +451,9 @@ static bool Compositor_runSeparableBlur(Graphics *g, VideoArena *arena,
     u32 sh = GraphicsImage_height(src);
     u32 expW = sw + 2u * radius;
     u32 expH = sh + 2u * radius;
+
+    const ImagePool *arenaPool = ImageArena_pool(arena);
+    (discard) Graphics_attachPool(g, arenaPool);
 
     GraphicsImage mid = GraphicsImage(g, arena, expW, sh, PIXEL_FORMAT_RGBA8_UNORM);
     GraphicsImage dst = GraphicsImage(g, arena, expW, expH, PIXEL_FORMAT_RGBA8_UNORM);
@@ -469,47 +485,33 @@ static bool Compositor_runSeparableBlur(Graphics *g, VideoArena *arena,
     if (Compositor_isSoftwareDriver(g)) {
         if (!Graphics_submit(g))
             return false;
-        const VideoPool *pool = Graphics_pool(g);
-        if (!Compositor_swBlurPass(pool, &mid, src, uh, false) ||
-            !Compositor_swBlurPass(pool, &dst, &mid, uv, true))
+        const ImagePool *pool = Graphics_pool(g);
+        if (!Compositor_swBlurPass(pool, arenaPool, &mid, src, uh, false) ||
+            !Compositor_swBlurPass(pool, arenaPool, &dst, &mid, uv, true))
             return false;
         *outBlurred = dst;
         return true;
     }
 
-    vpointer uHAddr = VideoArena_alloc(arena, sizeof uh, 32u);
-    vpointer uVAddr = VideoArena_alloc(arena, sizeof uv, 32u);
+    vpointer uHAddr = ImageArena_alloc(arena, sizeof uh, 32u);
+    vpointer uVAddr = ImageArena_alloc(arena, sizeof uv, 32u);
     if (uHAddr == 0u || uVAddr == 0u)
         return false;
-    if (!VideoMemory_write(Graphics_pool(g), uHAddr, &uh, sizeof uh) ||
-        !VideoMemory_write(Graphics_pool(g), uVAddr, &uv, sizeof uv))
+    if (!ImageMemory_write(arenaPool, uHAddr, &uh, sizeof uh) ||
+        !ImageMemory_write(arenaPool, uVAddr, &uv, sizeof uv))
         return false;
 
-    Graphics_setTarget(g, &mid);
-    if (!Graphics_dispatchWithSource(g, blurHShader, src, expW, sh, 1u, uHAddr, sizeof uh))
+    Graphics_setTarget(g, GraphicsImage_image(&mid));
+    if (!Graphics_dispatchWithSource(g, blurHShader, GraphicsImage_imageConst(src), expW, sh, 1u, uHAddr, sizeof uh))
         return false;
-    Graphics_setTarget(g, &dst);
-    if (!Graphics_dispatchWithSource(g, blurVShader, &mid, expW, expH, 1u, uVAddr, sizeof uv))
+    Graphics_setTarget(g, GraphicsImage_image(&dst));
+    if (!Graphics_dispatchWithSource(g, blurVShader, GraphicsImage_imageConst(&mid), expW, expH, 1u, uVAddr, sizeof uv))
         return false;
     *outBlurred = dst;
     return true;
 }
 
-/**
- * Composites src over dst at (dstX, dstY) using premultiplied linear-light
- * source-over blending with an optional clip rectangle.
- * Dispatches GPU compute on Metal and falls back to CPU on software-uma.
- * @param g           active Graphics context
- * @param arena       per-frame VideoArena for uniform upload
- * @param blendShader registered blend-over compute shader ID
- * @param dst         destination GraphicsImage updated in place
- * @param src         source GraphicsImage blended over dst
- * @param dstX        destination X placement offset in pixels
- * @param dstY        destination Y placement offset in pixels
- * @param clip        clip rectangle in destination pixels (empty disables clip)
- * @return true on success, false on uniform upload or dispatch failure
- */
-static bool Compositor_runBlendOver(Graphics *g, VideoArena *arena, u32 blendShader,
+static bool Compositor_runBlendOver(Graphics *g, CompositorArena *arena, u32 blendShader,
                                     GraphicsImage *dst, const GraphicsImage *src,
                                     i32 dstX, i32 dstY, GraphicsRect clip) {
     CollageBlendUniform u = null;
@@ -525,16 +527,18 @@ static bool Compositor_runBlendOver(Graphics *g, VideoArena *arena, u32 blendSha
     u.clipY0 = clip.y0;
     u.clipX1 = clip.x1;
     u.clipY1 = clip.y1;
+    const ImagePool *arenaPool = ImageArena_pool(arena);
+    (discard) Graphics_attachPool(g, arenaPool);
     if (Compositor_isSoftwareDriver(g)) {
         if (!Graphics_submit(g))
             return false;
-        return Compositor_swBlendOver(Graphics_pool(g), dst, src, u);
+        return Compositor_swBlendOver(Graphics_pool(g), arenaPool, dst, src, u);
     }
-    vpointer uAddr = VideoArena_alloc(arena, sizeof u, 32u);
-    if (uAddr == 0u || !VideoMemory_write(Graphics_pool(g), uAddr, &u, sizeof u))
+    vpointer uAddr = ImageArena_alloc(arena, sizeof u, 32u);
+    if (uAddr == 0u || !ImageMemory_write(arenaPool, uAddr, &u, sizeof u))
         return false;
-    Graphics_setTarget(g, dst);
-    return Graphics_dispatchWithSource(g, blendShader, src, u.srcWidth, u.srcHeight, 1u, uAddr, sizeof u);
+    Graphics_setTarget(g, GraphicsImage_image(dst));
+    return Graphics_dispatchWithSource(g, blendShader, GraphicsImage_imageConst(src), u.srcWidth, u.srcHeight, 1u, uAddr, sizeof u);
 }
 
 static Graphics *s_scopeCachedGraphics = nullptr;
@@ -622,7 +626,7 @@ static bool Compositor_ensureScopeShaders(Graphics *g, u32 *outBlurH, u32 *outBl
     return true;
 }
 
-static bool Compositor_dispatchKawase(Graphics *g, VideoArena *arena, u32 shaderId,
+static bool Compositor_dispatchKawase(Graphics *g, CompositorArena *arena, u32 shaderId,
                                       GraphicsImage *dst, const GraphicsImage *src,
                                       f32 offset, bool clampEdge, u32 swKind) {
     CollageKawaseUniform u = null;
@@ -634,24 +638,26 @@ static bool Compositor_dispatchKawase(Graphics *g, VideoArena *arena, u32 shader
     u.dstStrideBytes = GraphicsImage_strideBytes(dst);
     u.offset = offset;
     u.clampEdge = clampEdge ? 1u : 0u;
+    const ImagePool *arenaPool = ImageArena_pool(arena);
+    (discard) Graphics_attachPool(g, arenaPool);
     if (Compositor_isSoftwareDriver(g)) {
         if (!Graphics_submit(g))
             return false;
-        const VideoPool *pool = Graphics_pool(g);
+        const ImagePool *pool = Graphics_pool(g);
         if (swKind == 0u)
-            return Compositor_swKawaseDown(pool, dst, src, u);
+            return Compositor_swKawaseDown(pool, arenaPool, dst, src, u);
         if (swKind == 1u)
-            return Compositor_swKawaseUp(pool, dst, src, u);
-        return Compositor_swKawasePass(pool, dst, src, u);
+            return Compositor_swKawaseUp(pool, arenaPool, dst, src, u);
+        return Compositor_swKawasePass(pool, arenaPool, dst, src, u);
     }
-    vpointer uAddr = VideoArena_alloc(arena, sizeof u, 32u);
-    if (uAddr == 0u || !VideoMemory_write(Graphics_pool(g), uAddr, &u, sizeof u))
+    vpointer uAddr = ImageArena_alloc(arena, sizeof u, 32u);
+    if (uAddr == 0u || !ImageMemory_write(arenaPool, uAddr, &u, sizeof u))
         return false;
-    Graphics_setTarget(g, dst);
-    return Graphics_dispatchWithSource(g, shaderId, src, u.dstWidth, u.dstHeight, 1u, uAddr, sizeof u);
+    Graphics_setTarget(g, GraphicsImage_image(dst));
+    return Graphics_dispatchWithSource(g, shaderId, GraphicsImage_imageConst(src), u.dstWidth, u.dstHeight, 1u, uAddr, sizeof u);
 }
 
-static bool Compositor_runSeparableMode(Graphics *g, VideoArena *arena,
+static bool Compositor_runSeparableMode(Graphics *g, CompositorArena *arena,
                                         u32 hShader, u32 vShader,
                                         const GraphicsImage *src, u32 radius,
                                         bool clampEdge, bool isGaussian,
@@ -661,6 +667,9 @@ static bool Compositor_runSeparableMode(Graphics *g, VideoArena *arena,
     u32 expW = clampEdge ? sw : (sw + 2u * radius);
     u32 expH = clampEdge ? sh : (sh + 2u * radius);
     i32 off = clampEdge ? 0 : -(i32) radius;
+
+    const ImagePool *arenaPool = ImageArena_pool(arena);
+    (discard) Graphics_attachPool(g, arenaPool);
 
     GraphicsImage mid = GraphicsImage(g, arena, expW, sh, PIXEL_FORMAT_RGBA8_UNORM);
     GraphicsImage dst = GraphicsImage(g, arena, expW, expH, PIXEL_FORMAT_RGBA8_UNORM);
@@ -692,39 +701,39 @@ static bool Compositor_runSeparableMode(Graphics *g, VideoArena *arena,
     if (Compositor_isSoftwareDriver(g)) {
         if (!Graphics_submit(g))
             return false;
-        const VideoPool *pool = Graphics_pool(g);
+        const ImagePool *pool = Graphics_pool(g);
         if (isGaussian) {
-            if (!Compositor_swGaussianPass(pool, &mid, src, uh, false) ||
-                !Compositor_swGaussianPass(pool, &dst, &mid, uv, true))
+            if (!Compositor_swGaussianPass(pool, arenaPool, &mid, src, uh, false) ||
+                !Compositor_swGaussianPass(pool, arenaPool, &dst, &mid, uv, true))
                 return false;
         } else {
-            if (!Compositor_swBlurPass(pool, &mid, src, uh, false) ||
-                !Compositor_swBlurPass(pool, &dst, &mid, uv, true))
+            if (!Compositor_swBlurPass(pool, arenaPool, &mid, src, uh, false) ||
+                !Compositor_swBlurPass(pool, arenaPool, &dst, &mid, uv, true))
                 return false;
         }
         *outBlurred = dst;
         return true;
     }
 
-    vpointer uHAddr = VideoArena_alloc(arena, sizeof uh, 32u);
-    vpointer uVAddr = VideoArena_alloc(arena, sizeof uv, 32u);
+    vpointer uHAddr = ImageArena_alloc(arena, sizeof uh, 32u);
+    vpointer uVAddr = ImageArena_alloc(arena, sizeof uv, 32u);
     if (uHAddr == 0u || uVAddr == 0u)
         return false;
-    if (!VideoMemory_write(Graphics_pool(g), uHAddr, &uh, sizeof uh) ||
-        !VideoMemory_write(Graphics_pool(g), uVAddr, &uv, sizeof uv))
+    if (!ImageMemory_write(arenaPool, uHAddr, &uh, sizeof uh) ||
+        !ImageMemory_write(arenaPool, uVAddr, &uv, sizeof uv))
         return false;
 
-    Graphics_setTarget(g, &mid);
-    if (!Graphics_dispatchWithSource(g, hShader, src, expW, sh, 1u, uHAddr, sizeof uh))
+    Graphics_setTarget(g, GraphicsImage_image(&mid));
+    if (!Graphics_dispatchWithSource(g, hShader, GraphicsImage_imageConst(src), expW, sh, 1u, uHAddr, sizeof uh))
         return false;
-    Graphics_setTarget(g, &dst);
-    if (!Graphics_dispatchWithSource(g, vShader, &mid, expW, expH, 1u, uVAddr, sizeof uv))
+    Graphics_setTarget(g, GraphicsImage_image(&dst));
+    if (!Graphics_dispatchWithSource(g, vShader, GraphicsImage_imageConst(&mid), expW, expH, 1u, uVAddr, sizeof uv))
         return false;
     *outBlurred = dst;
     return true;
 }
 
-static bool Compositor_padTransparent(Graphics *g, VideoArena *arena,
+static bool Compositor_padTransparent(Graphics *g, CompositorArena *arena,
                                       const GraphicsImage *src, u32 pad,
                                       GraphicsImage *outPadded) {
     u32 sw = GraphicsImage_width(src);
@@ -732,16 +741,16 @@ static bool Compositor_padTransparent(Graphics *g, VideoArena *arena,
     GraphicsImage canvas = GraphicsImage(g, arena, sw + 2u * pad, sh + 2u * pad, PIXEL_FORMAT_RGBA8_UNORM);
     if (!GraphicsImage_isValid(&canvas))
         return false;
-    Graphics_setTarget(g, &canvas);
+    Graphics_setTarget(g, GraphicsImage_image(&canvas));
     if (!Graphics_clear(g, 0u))
         return false;
-    if (!Graphics_copyTo(g, &canvas, (i32) pad, (i32) pad, src))
+    if (!Graphics_copyTo(g, &canvas, (i32) pad, (i32) pad, GraphicsImage_imageConst(src)))
         return false;
     *outPadded = canvas;
     return true;
 }
 
-static bool Compositor_runBlur(Graphics *g, VideoArena *arena,
+static bool Compositor_runBlur(Graphics *g, CompositorArena *arena,
                                const GraphicsImage *src, u32 radius,
                                u32 blurMode, bool clampEdge,
                                GraphicsImage *outBlurred) {
@@ -835,7 +844,7 @@ static bool Compositor_runBlur(Graphics *g, VideoArena *arena,
  * Shader pipelines from collage_scope.metal are cached once per Graphics context;
  * software-uma falls back to CPU reference passes when no GPU device is active.
  * @param g          active Graphics context
- * @param arena      per-frame VideoArena for intermediate images and uniforms
+ * @param arena      per-frame ImageArena for intermediate images and uniforms
  * @param scope      backdrop, foreground, or whole-element filter scope
  * @param baseline   background image beneath the element
  * @param decoration element decoration image
@@ -848,7 +857,7 @@ static bool Compositor_runBlur(Graphics *g, VideoArena *arena,
  * @param outImage   output composed GraphicsImage handle
  * @return true on success, false on validation or submission failure
  */
-bool CompositorScope_render(Graphics *g, VideoArena *arena,
+bool CompositorScope_render(Graphics *g, CompositorArena *arena,
                             CompositorScopeKind scope,
                             const GraphicsImage *baseline,
                             const GraphicsImage *decoration, i32 decX, i32 decY,
@@ -869,7 +878,8 @@ bool CompositorScope_render(Graphics *g, VideoArena *arena,
             return false;
     }
 
-    GraphicsImage canvas = Graphics_copy(g, arena, baseline);
+    (discard) Graphics_attachPool(g, ImageArena_pool(arena));
+    GraphicsImage canvas = Graphics_copy(g, arena, GraphicsImage_imageConst(baseline));
     if (!GraphicsImage_isValid(&canvas))
         return false;
 
@@ -883,7 +893,7 @@ bool CompositorScope_render(Graphics *g, VideoArena *arena,
         if (!Compositor_runSeparableBlur(g, arena, blurH, blurV, baseline, blurRadius, &blurredBase))
             return false;
         Graphics_setScissor(g, decRect.x0, decRect.y0, decRect.x1, decRect.y1);
-        if (!Graphics_copyTo(g, &canvas, -(i32) blurRadius, -(i32) blurRadius, &blurredBase))
+        if (!Graphics_copyTo(g, &canvas, -(i32) blurRadius, -(i32) blurRadius, GraphicsImage_imageConst(&blurredBase)))
             return false;
         Graphics_resetScissor(g);
         if (!Compositor_runBlendOver(g, arena, blend, &canvas, decoration, decX, decY, noClip) ||
@@ -901,7 +911,7 @@ bool CompositorScope_render(Graphics *g, VideoArena *arena,
         GraphicsImage group = GraphicsImage(g, arena, (u32) decW, (u32) decH, PIXEL_FORMAT_RGBA8_UNORM);
         if (!GraphicsImage_isValid(&group))
             return false;
-        Graphics_setTarget(g, &group);
+        Graphics_setTarget(g, GraphicsImage_image(&group));
         if (!Graphics_clear(g, COLOR_CLEAR_RGBA))
             return false;
         if (!Compositor_runBlendOver(g, arena, blend, &group, decoration, 0, 0, noClip) ||
@@ -1125,11 +1135,11 @@ static fn compEvalBlend(const f32 cb[3], const f32 cs[3], u32 mode, f32 out[3])
     }
 }
 
-static bool compSwColorFilter(const VideoPool *pool, const GraphicsImage *dst,
+static bool compSwColorFilter(const ImagePool *pool, const ImagePool *aux, const GraphicsImage *dst,
                               const GraphicsImage *src, CollageColorFilterUniform u)
 {
-    u8 *dstBase = (u8*) VideoMemory_map(pool, GraphicsImage_data(dst));
-    const u8 *srcBase = (const u8*) VideoMemory_map(pool, GraphicsImage_data(src));
+    u8 *dstBase = compMapBuffer(pool, aux, dst);
+    const u8 *srcBase = compMapBuffer(pool, aux, src);
     if (!dstBase || !srcBase)
         return false;
 
@@ -1215,11 +1225,11 @@ static bool compSwColorFilter(const VideoPool *pool, const GraphicsImage *dst,
     return true;
 }
 
-static bool compSwBlendMode(const VideoPool *pool, const GraphicsImage *dst,
+static bool compSwBlendMode(const ImagePool *pool, const ImagePool *aux, const GraphicsImage *dst,
                             const GraphicsImage *src, CollageBlendModeUniform u)
 {
-    u8 *dstBase = (u8*) VideoMemory_map(pool, GraphicsImage_data(dst));
-    const u8 *srcBase = (const u8*) VideoMemory_map(pool, GraphicsImage_data(src));
+    u8 *dstBase = compMapBuffer(pool, aux, dst);
+    const u8 *srcBase = compMapBuffer(pool, aux, src);
     if (!dstBase || !srcBase)
         return false;
 
@@ -1295,12 +1305,15 @@ static bool compSwBlendMode(const VideoPool *pool, const GraphicsImage *dst,
     return true;
 }
 
-static bool compRunColorFilter(Graphics *g, VideoArena *arena,
+static bool compRunColorFilter(Graphics *g, CompositorArena *arena,
                                const GraphicsImage *src, CompositorFilterParams f,
                                GraphicsImage *outImg)
 {
     u32 w = GraphicsImage_width(src);
     u32 h = GraphicsImage_height(src);
+    const ImagePool *arenaPool = ImageArena_pool(arena);
+    (discard) Graphics_attachPool(g, arenaPool);
+
     GraphicsImage dst = GraphicsImage(g, arena, w, h, PIXEL_FORMAT_RGBA8_UNORM);
     if (!GraphicsImage_isValid(&dst))
         return false;
@@ -1323,26 +1336,26 @@ static bool compRunColorFilter(Graphics *g, VideoArena *arena,
         if (!Graphics_submit(g))
             return false;
 
-        if (!compSwColorFilter(Graphics_pool(g), &dst, src, u))
+        if (!compSwColorFilter(Graphics_pool(g), arenaPool, &dst, src, u))
             return false;
 
         *outImg = dst;
         return true;
     }
 
-    vpointer uAddr = VideoArena_alloc(arena, sizeof(CollageColorFilterUniform), 32u);
-    if (uAddr == 0u || !VideoMemory_write(Graphics_pool(g), uAddr, &u, sizeof(CollageColorFilterUniform)))
+    vpointer uAddr = ImageArena_alloc(arena, sizeof(CollageColorFilterUniform), 32u);
+    if (uAddr == 0u || !ImageMemory_write(arenaPool, uAddr, &u, sizeof(CollageColorFilterUniform)))
         return false;
 
-    Graphics_setTarget(g, &dst);
-    if (!Graphics_dispatchWithSource(g, s_scopeColorFilterShader, src, w, h, 1u, uAddr, sizeof(CollageColorFilterUniform)))
+    Graphics_setTarget(g, GraphicsImage_image(&dst));
+    if (!Graphics_dispatchWithSource(g, s_scopeColorFilterShader, GraphicsImage_imageConst(src), w, h, 1u, uAddr, sizeof(CollageColorFilterUniform)))
         return false;
 
     *outImg = dst;
     return true;
 }
 
-static bool compRunBlendMode(Graphics *g, VideoArena *arena, GraphicsImage *dst,
+static bool compRunBlendMode(Graphics *g, CompositorArena *arena, GraphicsImage *dst,
                              const GraphicsImage *src, i32 dstX, i32 dstY,
                              Rect maskRect, CornerRadius radius, Rect clip,
                              u32 blendMode, bool replaceMode)
@@ -1374,23 +1387,26 @@ static bool compRunBlendMode(Graphics *g, VideoArena *arena, GraphicsImage *dst,
     u.radiusBL = radius.bottomLeft;
     u.replaceMode = replaceMode ? 1u : 0u;
 
+    const ImagePool *arenaPool = ImageArena_pool(arena);
+    (discard) Graphics_attachPool(g, arenaPool);
+
     if (Compositor_isSoftwareDriver(g)) {
         if (!Graphics_submit(g))
             return false;
 
-        return compSwBlendMode(Graphics_pool(g), dst, src, u);
+        return compSwBlendMode(Graphics_pool(g), arenaPool, dst, src, u);
     }
 
-    vpointer uAddr = VideoArena_alloc(arena, sizeof(CollageBlendModeUniform), 32u);
-    if (uAddr == 0u || !VideoMemory_write(Graphics_pool(g), uAddr, &u, sizeof(CollageBlendModeUniform)))
+    vpointer uAddr = ImageArena_alloc(arena, sizeof(CollageBlendModeUniform), 32u);
+    if (uAddr == 0u || !ImageMemory_write(arenaPool, uAddr, &u, sizeof(CollageBlendModeUniform)))
         return false;
 
-    Graphics_setTarget(g, dst);
-    return Graphics_dispatchWithSource(g, s_scopeBlendModeShader, src, u.srcWidth, u.srcHeight, 1u,
+    Graphics_setTarget(g, GraphicsImage_image(dst));
+    return Graphics_dispatchWithSource(g, s_scopeBlendModeShader, GraphicsImage_imageConst(src), u.srcWidth, u.srcHeight, 1u,
                                        uAddr, sizeof(CollageBlendModeUniform));
 }
 
-bool Compositor_applyBackdropFilter(Graphics *g, VideoArena *arena,
+bool Compositor_applyBackdropFilter(Graphics *g, CompositorArena *arena,
                                     GraphicsImage *target, Rect region,
                                     CornerRadius radius, Rect clip,
                                     CompositorFilterParams filter)
@@ -1461,7 +1477,7 @@ bool Compositor_applyBackdropFilter(Graphics *g, VideoArena *arena,
     return compRunBlendMode(g, arena, target, &cur, curX, curY, region, radius, clip, 0u, true);
 }
 
-bool Compositor_compositeLayer(Graphics *g, VideoArena *arena,
+bool Compositor_compositeLayer(Graphics *g, CompositorArena *arena,
                                GraphicsImage *dst, const GraphicsImage *src,
                                i32 dstX, i32 dstY, Rect maskRect,
                                CornerRadius radius, Rect clip,
