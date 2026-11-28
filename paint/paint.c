@@ -634,16 +634,20 @@ static fn rectExpandBounds(f32 x, f32 y, bool *hasAny,
         *maxY = y;
 }
 
-static bool rectSwRenderPass(const VideoPool *pool, const GraphicsImage *target,
+static bool rectSwRenderPass(const ImagePool *pool, const Image *target,
                              const RectPrim *prims, u32 count)
 {
-    u8 *dst = (u8*) VideoMemory_map(pool, GraphicsImage_data(target));
+    const GraphicsImage *gi = Image_asGraphicsConst(target);
+    if (!gi)
+        return false;
+
+    u8 *dst = (u8*) ImageMemory_map(pool, GraphicsImage_data(gi));
     if (!dst)
         return false;
 
-    u32 w = GraphicsImage_width(target);
-    u32 h = GraphicsImage_height(target);
-    u32 stride = GraphicsImage_strideBytes(target);
+    u32 w = Image_width(target);
+    u32 h = Image_height(target);
+    u32 stride = Image_strideBytes(target);
 
     for (u32 i = 0u; i < count; i++) {
         RectPrim r = prims[i];
@@ -1001,41 +1005,51 @@ static u32 rectEnsureShader(Graphics *g) {
  * on software-uma it falls back to rectSwRenderPass.
  * @param batch  queued RectBatch to render
  * @param g      active Graphics context
- * @param arena  per-frame VideoArena for primitive and uniform uploads
+ * @param arena  per-frame ImageArena for primitive and uniform uploads
  * @param target destination RGBA8 GraphicsImage
  * @return true on success, false on validation, upload, or draw failure
  */
-bool RectBatch_render(const RectBatch *batch, Graphics *g, VideoArena *arena,
-                      GraphicsImage *target) {
-    if (!batch || !g || !arena || !GraphicsImage_isValid(target))
+bool RectBatch_render(const RectBatch *batch, Graphics *g, CompositorArena *arena,
+                      Image *target)
+{
+    if (!batch || !g || !arena || !Image_isValid(target))
         return false;
+
     u32 count = RectBatch_countField(batch);
     if (count == 0u)
         return true;
 
+    const ImagePool *arenaPool = ImageArena_pool(arena);
     if (rectIsSoftwareDriver(g)) {
         if (!Graphics_submit(g))
             return false;
-        return rectSwRenderPass(Graphics_pool(g), target, RectBatch_items(batch), count);
+
+        const ImagePool *tPool = ImageMemory_contains(arenaPool, GraphicsImage_data(Image_asGraphicsConst(target)), 1u)
+            ? arenaPool
+            : Graphics_pool(g);
+        return rectSwRenderPass(tPool, target, RectBatch_items(batch), count);
     }
 
     u32 shaderId = rectEnsureShader(g);
     if (shaderId == 0u)
         return false;
 
+    (discard) Graphics_attachPool(g, arenaPool);
+
     bytes primBytes = (bytes) count * sizeof(RectPrim);
-    vpointer primAddr = VideoArena_alloc(arena, primBytes, 32u);
-    if (primAddr == 0u || !VideoMemory_write(Graphics_pool(g), primAddr, RectBatch_items(batch), primBytes))
+    vpointer primAddr = ImageArena_alloc(arena, primBytes, 32u);
+    if (primAddr == 0u || !ImageMemory_write(arenaPool, primAddr, RectBatch_items(batch), primBytes))
         return false;
 
-    CollageRectPassUniform u = {
-        .dstWidth = GraphicsImage_width(target),
-        .dstHeight = GraphicsImage_height(target),
-        .dstStrideBytes = GraphicsImage_strideBytes(target),
-        .rectCount = count,
-    };
-    vpointer uAddr = VideoArena_alloc(arena, sizeof u, 32u);
-    if (uAddr == 0u || !VideoMemory_write(Graphics_pool(g), uAddr, &u, sizeof u))
+    CollageRectPassUniform u;
+    memset(&u, 0, sizeof(CollageRectPassUniform));
+    u.dstWidth = Image_width(target);
+    u.dstHeight = Image_height(target);
+    u.dstStrideBytes = Image_strideBytes(target);
+    u.rectCount = count;
+
+    vpointer uAddr = ImageArena_alloc(arena, sizeof u, 32u);
+    if (uAddr == 0u || !ImageMemory_write(arenaPool, uAddr, &u, sizeof u))
         return false;
 
     Graphics_setTarget(g, target);

@@ -10,6 +10,7 @@
  */
 
 #include "graphvex.h"
+#include "nio/compositor_memory.h"
 #include "rect/rect.h"
 
 ;;CLASSNAME("Brush")
@@ -215,7 +216,7 @@ bool RectBatch_pushCircle(RectBatch *batch, f32 cx, f32 cy, f32 radius,
  * Executes all queued painter-order rects in one forward GPU pass into target
  * (Metal compute via collage_rect.metal or linear-light software-uma fallback).
  */
-bool RectBatch_render(const RectBatch *batch, Graphics *g, VideoArena *arena,
-                      GraphicsImage *target);
+bool RectBatch_render(const RectBatch *batch, Graphics *g, CompositorArena *arena,
+                      Image *target);
 
 #endif
