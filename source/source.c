@@ -25,12 +25,12 @@
  * public   SceneSource_3                constructs SceneSource value
  *
  * --FUNCTIONS----------------------------
- * public   Compositor_loadImageFile     decodes disk image into VideoArena GraphicsImage
+ * public   Compositor_loadImageFile     decodes disk image into ImageArena GraphicsImage
  * public   Compositor_drawImage         renders scaled/rounded/rotated image quad
  * ============================================================================
  */
 
-SceneSource SceneSource_3(const GraphicsImage *sceneImage, u64 sceneVersion, Rect eventRect)
+SceneSource SceneSource_3(const Image *sceneImage, u64 sceneVersion, Rect eventRect)
 {
     SceneSource s;
     memset(&s, 0, sizeof(SceneSource));
@@ -75,7 +75,7 @@ static u32 sourceEnsureImageShader(Graphics *g)
     return id;
 }
 
-bool Compositor_loadImageFile(Graphics *g, VideoArena *arena, string path,
+bool Compositor_loadImageFile(Graphics *g, ImageArena *arena, string path,
                               u32 maxDimension, GraphicsImage *outImage)
 {
     if (!g || !arena || !path || !outImage)
@@ -93,8 +93,8 @@ bool Compositor_loadImageFile(Graphics *g, VideoArena *arena, string path,
         return false;
     }
 
-    const VideoPool *pool = Graphics_pool(g);
-    u8 *dst = (u8*) VideoMemory_map(pool, GraphicsImage_data(&img));
+    const ImagePool *pool = ImageArena_pool(arena);
+    u8 *dst = (u8*) ImageMemory_map(pool, GraphicsImage_data(&img));
     if (!dst) {
         Compositor_freeDecodedRgba8(pixels);
         return false;
@@ -162,7 +162,7 @@ static u32 animHeightField(const AnimatedImage *a)
     return a ? (*a).height : 0u;
 }
 
-AnimatedImage *Compositor_loadAnimatedImageFile(Graphics *g, VideoArena *arena,
+AnimatedImage *Compositor_loadAnimatedImageFile(Graphics *g, ImageArena *arena,
                                                 string path, u32 maxDimension)
 {
     if (!g || !arena || !path)
@@ -189,13 +189,13 @@ AnimatedImage *Compositor_loadAnimatedImageFile(Graphics *g, VideoArena *arena,
 
     memset(anim, 0, sizeof(AnimatedImage));
     memset(frames, 0, (bytes) count * sizeof(GraphicsImage));
-    const VideoPool *pool = Graphics_pool(g);
+    const ImagePool *pool = ImageArena_pool(arena);
     u32 validCount = 0u;
     for (u32 i = 0u; i < count; i++) {
         GraphicsImage img = GraphicsImage(g, arena, w, h, PIXEL_FORMAT_RGBA8_UNORM);
         if (!GraphicsImage_isValid(&img))
             continue;
-        u8 *dst = (u8*) VideoMemory_map(pool, GraphicsImage_data(&img));
+        u8 *dst = (u8*) ImageMemory_map(pool, GraphicsImage_data(&img));
         if (!dst)
             continue;
         u32 stride = GraphicsImage_strideBytes(&img);
@@ -222,7 +222,7 @@ AnimatedImage *Compositor_loadAnimatedImageFile(Graphics *g, VideoArena *arena,
     return anim;
 }
 
-AnimatedImage *Compositor_proceduralAnimatedImage(Graphics *g, VideoArena *arena,
+AnimatedImage *Compositor_proceduralAnimatedImage(Graphics *g, ImageArena *arena,
                                                     u32 width, u32 height, u32 frameCount)
 {
     if (!g || !arena || width == 0u || height == 0u)
@@ -244,13 +244,13 @@ AnimatedImage *Compositor_proceduralAnimatedImage(Graphics *g, VideoArena *arena
 
     memset(anim, 0, sizeof(AnimatedImage));
     memset(frames, 0, (bytes) count * sizeof(GraphicsImage));
-    const VideoPool *pool = Graphics_pool(g);
+    const ImagePool *pool = ImageArena_pool(arena);
 
     for (u32 f = 0u; f < count; f++) {
         GraphicsImage img = GraphicsImage(g, arena, width, height, PIXEL_FORMAT_RGBA8_UNORM);
         if (!GraphicsImage_isValid(&img))
             continue;
-        u8 *dst = (u8*) VideoMemory_map(pool, GraphicsImage_data(&img));
+        u8 *dst = (u8*) ImageMemory_map(pool, GraphicsImage_data(&img));
         if (!dst)
             continue;
         u32 stride = GraphicsImage_strideBytes(&img);
@@ -401,20 +401,34 @@ static bool sourceInvertH3(const f32 h[9], f32 inv[9])
     return true;
 }
 
-static bool sourceSwDrawImage(const VideoPool *pool, const GraphicsImage *target,
-                              const GraphicsImage *src, ImagePrim p)
+static bool sourceSwDrawImage(const ImagePool *dstPool, const ImagePool *srcPool,
+                              const Image *target, const Image *src, ImagePrim p)
 {
-    u8 *dst = (u8*) VideoMemory_map(pool, GraphicsImage_data(target));
-    const u8 *sbuf = (const u8*) VideoMemory_map(pool, GraphicsImage_data(src));
+    const GraphicsImage *dstGi = Image_asGraphicsConst(target);
+    const GraphicsImage *srcGi = Image_asGraphicsConst(src);
+    if (!dstGi)
+        return false;
+
+    if (!srcGi)
+        return Image_isBacking(src);
+
+    u8 *dst = (u8*) ImageMemory_map(dstPool, GraphicsImage_data(dstGi));
+    if (!dst && srcPool)
+        dst = (u8*) ImageMemory_map(srcPool, GraphicsImage_data(dstGi));
+
+    const u8 *sbuf = (const u8*) ImageMemory_map(srcPool ? srcPool : dstPool, GraphicsImage_data(srcGi));
+    if (!sbuf && dstPool)
+        sbuf = (const u8*) ImageMemory_map(dstPool, GraphicsImage_data(srcGi));
+
     if (!dst || !sbuf)
         return false;
 
-    u32 dw = GraphicsImage_width(target);
-    u32 dh = GraphicsImage_height(target);
-    u32 dStride = GraphicsImage_strideBytes(target);
-    u32 sw = GraphicsImage_width(src);
-    u32 sh = GraphicsImage_height(src);
-    u32 sStride = GraphicsImage_strideBytes(src);
+    u32 dw = Image_width(target);
+    u32 dh = Image_height(target);
+    u32 dStride = Image_strideBytes(target);
+    u32 sw = Image_width(src);
+    u32 sh = Image_height(src);
+    u32 sStride = Image_strideBytes(src);
     if (dw == 0u || dh == 0u || sw == 0u || sh == 0u)
         return true;
 
@@ -507,7 +521,7 @@ static bool sourceSwDrawImage(const VideoPool *pool, const GraphicsImage *target
             f32 sr = 0.0f;
             f32 sg = 0.0f;
             f32 sb = 0.0f;
-            if (GraphicsImage_format(src) == PIXEL_FORMAT_NV12) {
+            if (Image_format(src) == PIXEL_FORMAT_NV12) {
                 bytes yOff = (bytes) sy * (bytes) sStride + (bytes) sx;
                 bytes uvBase = (bytes) sh * (bytes) sStride;
                 u32 uvW = (sw + 1u) / 2u;
@@ -552,20 +566,20 @@ static bool sourceSwDrawImage(const VideoPool *pool, const GraphicsImage *target
     return true;
 }
 
-static bool sourceDrawImageInternal(Graphics *g, VideoArena *arena, GraphicsImage *target,
-                                    const GraphicsImage *src, Rect bounds, CornerRadius radius,
+static bool sourceDrawImageInternal(Graphics *g, CompositorArena *arena, Image *target,
+                                    const Image *src, Rect bounds, CornerRadius radius,
                                     f32 opacity, f32 rotXRad, f32 rotYRad, f32 rotZRad,
                                     f32 perspective, f32 pivotX, f32 pivotY,
                                     const f32 h[9], Rect clip, u32 fitMode)
 {
-    if (!g || !arena || !GraphicsImage_isValid(target) || !GraphicsImage_isValid(src))
+    if (!g || !arena || !Image_isValid(target) || !Image_isValid(src))
         return false;
 
     if (bounds.width <= 0.0f || bounds.height <= 0.0f || opacity <= 0.0f)
         return true;
 
-    f32 sw = (f32) GraphicsImage_width(src);
-    f32 sh = (f32) GraphicsImage_height(src);
+    f32 sw = (f32) Image_width(src);
+    f32 sh = (f32) Image_height(src);
     if (sw <= 0.0f || sh <= 0.0f)
         return true;
 
@@ -676,37 +690,43 @@ static bool sourceDrawImageInternal(Graphics *g, VideoArena *arena, GraphicsImag
         if (!Graphics_submit(g))
             return false;
 
-        return sourceSwDrawImage(Graphics_pool(g), target, src, prim);
+        return sourceSwDrawImage(Graphics_pool(g), ImageArena_pool(arena), target, src, prim);
     }
 
     u32 shaderId = sourceEnsureImageShader(g);
     if (shaderId == 0u)
         return false;
 
-    vpointer primAddr = VideoArena_alloc(arena, sizeof(ImagePrim), 32u);
-    if (primAddr == 0u || !VideoMemory_write(Graphics_pool(g), primAddr, &prim, sizeof(ImagePrim)))
+    const ImagePool *arenaPool = ImageArena_pool(arena);
+    (discard) Graphics_attachPool(g, arenaPool);
+
+    vpointer primAddr = ImageArena_alloc(arena, sizeof(ImagePrim), 32u);
+    if (primAddr == 0u || !ImageMemory_write(arenaPool, primAddr, &prim, sizeof(ImagePrim)))
         return false;
 
     ImagePassUniform u;
     memset(&u, 0, sizeof(ImagePassUniform));
-    u.dstWidth = GraphicsImage_width(target);
-    u.dstHeight = GraphicsImage_height(target);
-    u.dstStrideBytes = GraphicsImage_strideBytes(target);
-    u.srcWidth = GraphicsImage_width(src);
-    u.srcHeight = GraphicsImage_height(src);
-    u.srcStrideBytes = GraphicsImage_strideBytes(src);
-    u.srcFormat = GraphicsImage_format(src) == PIXEL_FORMAT_NV12 ? 1u : 0u;
+    u.dstWidth = Image_width(target);
+    u.dstHeight = Image_height(target);
+    u.dstStrideBytes = Image_strideBytes(target);
+    u.srcWidth = Image_width(src);
+    u.srcHeight = Image_height(src);
+    u.srcStrideBytes = Image_strideBytes(src);
+    if (Image_isBacking(src))
+        u.srcFormat = Image_format(src) == PIXEL_FORMAT_NV12 ? 3u : 2u;
+    else
+        u.srcFormat = Image_format(src) == PIXEL_FORMAT_NV12 ? 1u : 0u;
 
-    vpointer uAddr = VideoArena_alloc(arena, sizeof(ImagePassUniform), 32u);
-    if (uAddr == 0u || !VideoMemory_write(Graphics_pool(g), uAddr, &u, sizeof(ImagePassUniform)))
+    vpointer uAddr = ImageArena_alloc(arena, sizeof(ImagePassUniform), 32u);
+    if (uAddr == 0u || !ImageMemory_write(arenaPool, uAddr, &u, sizeof(ImagePassUniform)))
         return false;
 
     Graphics_setTarget(g, target);
     return Graphics_drawWithSource(g, shaderId, src, primAddr, 0u, 1u, uAddr, sizeof(ImagePassUniform));
 }
 
-bool Compositor_drawImageTransform(Graphics *g, VideoArena *arena, GraphicsImage *target,
-                                   const GraphicsImage *src, Rect bounds, CornerRadius radius,
+bool Compositor_drawImageTransform(Graphics *g, CompositorArena *arena, Image *target,
+                                   const Image *src, Rect bounds, CornerRadius radius,
                                    f32 opacity, f32 rotXRad, f32 rotYRad, f32 rotZRad,
                                    f32 perspective, f32 pivotX, f32 pivotY,
                                    Rect clip, u32 fitMode)
@@ -716,8 +736,8 @@ bool Compositor_drawImageTransform(Graphics *g, VideoArena *arena, GraphicsImage
                                    perspective, pivotX, pivotY, nullptr, clip, fitMode);
 }
 
-bool Compositor_drawImageMatrix(Graphics *g, VideoArena *arena, GraphicsImage *target,
-                                const GraphicsImage *src, Rect bounds, CornerRadius radius,
+bool Compositor_drawImageMatrix(Graphics *g, CompositorArena *arena, Image *target,
+                                const Image *src, Rect bounds, CornerRadius radius,
                                 f32 opacity, const f32 h[9], Rect clip, u32 fitMode)
 {
     return sourceDrawImageInternal(g, arena, target, src, bounds, radius,
@@ -725,8 +745,8 @@ bool Compositor_drawImageMatrix(Graphics *g, VideoArena *arena, GraphicsImage *t
                                    0.0f, 0.0f, 0.0f, h, clip, fitMode);
 }
 
-bool Compositor_drawImage(Graphics *g, VideoArena *arena, GraphicsImage *target,
-                          const GraphicsImage *src, Rect bounds, CornerRadius radius,
+bool Compositor_drawImage(Graphics *g, CompositorArena *arena, Image *target,
+                          const Image *src, Rect bounds, CornerRadius radius,
                           f32 opacity, f32 rotationRad, f32 pivotX, f32 pivotY,
                           Rect clip, u32 fitMode)
 {

@@ -8,6 +8,7 @@
 
 #include "rect/rect.h"
 #include "graphvex.h"
+#include "nio/compositor_memory.h"
 
 ;;CLASSNAME("SourceKind")
 
@@ -22,7 +23,7 @@ typedef enum SourceKind {
 ;;CLASSNAME("SceneSource")
 
 typedef struct SceneSource {
-    const GraphicsImage *sceneImage;
+    const Image *sceneImage;
     u64 sceneVersion;
     Rect eventRect;
     u64 _pad[2];
@@ -103,17 +104,17 @@ typedef struct ImagePassUniform {
 
 _Static_assert(sizeof(ImagePassUniform) == 32, "ImagePassUniform obeys 32-byte floor");
 
-SceneSource SceneSource_3(const GraphicsImage *sceneImage, u64 sceneVersion, Rect eventRect);
+SceneSource SceneSource_3(const Image *sceneImage, u64 sceneVersion, Rect eventRect);
 #define SceneSource(...) CONSTRUCTOR_DISPATCH(SceneSource, __VA_ARGS__)
 
-/** Decodes an image file (PNG/JPEG/WebP) from disk into a VideoArena GraphicsImage. */
-bool Compositor_loadImageFile(Graphics *g, VideoArena *arena, string path,
+/** Decodes an image file (PNG/JPEG/WebP) from disk into an ImageArena GraphicsImage. */
+bool Compositor_loadImageFile(Graphics *g, ImageArena *arena, string path,
                               u32 maxDimension, GraphicsImage *outImage);
 
-/** Decodes an animated GIF/multi-frame image from disk into VideoArena frames. */
-AnimatedImage *Compositor_loadAnimatedImageFile(Graphics *g, VideoArena *arena,
+/** Decodes an animated GIF/multi-frame image from disk into ImageArena frames. */
+AnimatedImage *Compositor_loadAnimatedImageFile(Graphics *g, ImageArena *arena,
                                                 string path, u32 maxDimension);
-AnimatedImage *Compositor_proceduralAnimatedImage(Graphics *g, VideoArena *arena,
+AnimatedImage *Compositor_proceduralAnimatedImage(Graphics *g, ImageArena *arena,
                                                     u32 width, u32 height, u32 frameCount);
 fn AnimatedImage_destroy(AnimatedImage *anim);
 u32 AnimatedImage_frameCount(const AnimatedImage *anim);
@@ -123,20 +124,21 @@ u32 AnimatedImage_width(const AnimatedImage *anim);
 u32 AnimatedImage_height(const AnimatedImage *anim);
 
 /**
- * Draws src into target with bilinear scaling, fit mode (0=native, 1=contain,
- * 2=cover, 3=stretch), rounded-corner SDF clipping, opacity, and rotation.
+ * Draws src (GraphicsImage or GraphicsBackingImage) into target (Image) with
+ * bilinear scaling, fit mode (0=native, 1=contain, 2=cover, 3=stretch),
+ * rounded-corner SDF clipping, opacity, and rotation.
  */
-bool Compositor_drawImage(Graphics *g, VideoArena *arena, GraphicsImage *target,
-                          const GraphicsImage *src, Rect bounds, CornerRadius radius,
+bool Compositor_drawImage(Graphics *g, CompositorArena *arena, Image *target,
+                          const Image *src, Rect bounds, CornerRadius radius,
                           f32 opacity, f32 rotationRad, f32 pivotX, f32 pivotY,
                           Rect clip, u32 fitMode);
-bool Compositor_drawImageTransform(Graphics *g, VideoArena *arena, GraphicsImage *target,
-                                   const GraphicsImage *src, Rect bounds, CornerRadius radius,
+bool Compositor_drawImageTransform(Graphics *g, CompositorArena *arena, Image *target,
+                                   const Image *src, Rect bounds, CornerRadius radius,
                                    f32 opacity, f32 rotXRad, f32 rotYRad, f32 rotZRad,
                                    f32 perspective, f32 pivotX, f32 pivotY,
                                    Rect clip, u32 fitMode);
-bool Compositor_drawImageMatrix(Graphics *g, VideoArena *arena, GraphicsImage *target,
-                                const GraphicsImage *src, Rect bounds, CornerRadius radius,
+bool Compositor_drawImageMatrix(Graphics *g, CompositorArena *arena, Image *target,
+                                const Image *src, Rect bounds, CornerRadius radius,
                                 f32 opacity, const f32 h[9], Rect clip, u32 fitMode);
 
 /** Platform image decode hooks implemented in source_cocoa.m on Apple platforms. */

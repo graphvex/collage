@@ -11,7 +11,7 @@
 /**
  * Multi-frame decoded animated image sequence stored in Compositor_arena().
  *
- * GraphicsImage *frames - owned array of uploaded VideoArena frame textures
+ * GraphicsImage *frames - owned array of uploaded ImageArena frame textures
  * u32 *delaysMs         - owned per-frame delay array in milliseconds
  * u32 frameCount        - number of frames in sequence
  * u32 width             - logical frame width in pixels
