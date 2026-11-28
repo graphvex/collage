@@ -22,7 +22,7 @@
 /**
  * One 512x512 R8_UNORM shelf page in a TextAtlas chunked-list chain.
  *
- * GraphicsImage image          - 512x512 R8_UNORM backing image in VideoArena
+ * GraphicsImage image          - 512x512 R8_UNORM backing image in ImageArena
  * u8 *pixels                   - mapped CPU pointer into image storage
  * u32 penX                     - current shelf horizontal cursor
  * u32 penY                     - current shelf vertical cursor
@@ -57,7 +57,7 @@ struct TextGlyphCacheEntry {
 /**
  * Opaque TextAtlas backing state.
  * Graphics *graphics                      - borrowed Graphics context for chaining pages
- * VideoArena *arena                       - borrowed VideoArena for chaining 512x512 pages
+ * ImageArena *arena                       - borrowed ImageArena for chaining 512x512 pages
  * any platformFont                        - retained CoreText CTFontRef (nullptr if unavailable)
  * struct TextAtlasPage *firstPage         - head of chained 512x512 R8 page list
  * struct TextAtlasPage *lastPage          - tail of chained 512x512 R8 page list
@@ -70,7 +70,7 @@ struct TextGlyphCacheEntry {
  */
 struct TextAtlas {
     Graphics *graphics;
-    VideoArena *arena;
+    CompositorArena *arena;
     any platformFont;
     struct TextAtlasPage *firstPage;
     struct TextAtlasPage *lastPage;
@@ -128,12 +128,12 @@ static fn TextAtlas_setGraphicsField(TextAtlas *a, Graphics *g)
         (*a).graphics = g;
 }
 ;;GETTER
-static VideoArena *TextAtlas_arenaField(const TextAtlas *a)
+static CompositorArena *TextAtlas_arenaField(const TextAtlas *a)
 {
     return a ? (*a).arena : nullptr;
 }
 ;;SETTER
-static fn TextAtlas_setArenaField(TextAtlas *a, VideoArena *arena)
+static fn TextAtlas_setArenaField(TextAtlas *a, CompositorArena *arena)
 {
     if (a)
         (*a).arena = arena;
@@ -323,15 +323,16 @@ static struct TextAtlasPage *textAtlasAppendPage(TextAtlas *atlas) {
     if (!atlas)
         return nullptr;
     Graphics *g = TextAtlas_graphicsField(atlas);
-    VideoArena *arena = TextAtlas_arenaField(atlas);
+    CompositorArena *arena = TextAtlas_arenaField(atlas);
     if (!g || !arena)
         return nullptr;
 
+    (discard) Graphics_attachPool(g, ImageArena_pool(arena));
     GraphicsImage img = GraphicsImage(
         g, arena, TEXT_ATLAS_PAGE_SIZE, TEXT_ATLAS_PAGE_SIZE, PIXEL_FORMAT_R8_UNORM);
     if (!GraphicsImage_isValid(&img))
         return nullptr;
-    u8 *px = (u8*) VideoMemory_map(Graphics_pool(g), GraphicsImage_data(&img));
+    u8 *px = (u8*) ImageMemory_map(ImageArena_pool(arena), GraphicsImage_data(&img));
     if (!px)
         return nullptr;
     memset(px, 0, (bytes) GraphicsImage_strideBytes(&img) * (bytes) GraphicsImage_height(&img));
@@ -462,7 +463,7 @@ static bool textAtlasResolveGlyphId(TextAtlas *atlas, u32 glyphId, GlyphMetrics 
 /** ---------------------------------------------------------------- TextAtlas */
 
 ;;CONSTRUCTOR
-TextAtlas *TextAtlas_5(Graphics *g, VideoArena *arena,
+TextAtlas *TextAtlas_5(Graphics *g, CompositorArena *arena,
                        string family, f32 pixelHeight, bool bold) {
     if (!g || !arena)
         return nullptr;
@@ -527,13 +528,13 @@ fn TextAtlas_destroy(TextAtlas *atlas) {
     any fontHandle = TextAtlas_platformFontField(atlas);
     if (fontHandle)
         Compositor_textFontDestroy(fontHandle);
-    VideoArena *arena = TextAtlas_arenaField(atlas);
+    CompositorArena *arena = TextAtlas_arenaField(atlas);
     struct TextAtlasPage *cur = TextAtlas_firstPageField(atlas);
     while (cur) {
         struct TextAtlasPage *next = TextAtlasPage_nextField(cur);
         const GraphicsImage *img = TextAtlasPage_imageField(cur);
         if (arena && GraphicsImage_isValid(img))
-            VideoArena_free(arena, GraphicsImage_data(img));
+            ImageArena_free(arena, GraphicsImage_data(img));
         MemoryArena_free(Compositor_arena(), cur);
         cur = next;
     }
@@ -941,14 +942,21 @@ static bool textInvertH3(const f32 h[9], f32 inv[9]) {
 }
 
 static bool textRenderSoftware(const TextBatch *batch, const TextAtlas *atlas,
-                               const VideoPool *pool, GraphicsImage *target) {
-    u8 *dstPx = (u8*) VideoMemory_map(pool, GraphicsImage_data(target));
+                               const ImagePool *dstPool, const ImagePool *atlasPool,
+                               Image *target) {
+    const GraphicsImage *dstGi = Image_asGraphicsConst(target);
+    if (!dstGi)
+        return false;
+
+    u8 *dstPx = (u8*) ImageMemory_map(dstPool, GraphicsImage_data(dstGi));
+    if (!dstPx && atlasPool)
+        dstPx = (u8*) ImageMemory_map(atlasPool, GraphicsImage_data(dstGi));
     if (!dstPx)
         return false;
 
-    u32 dstW = GraphicsImage_width(target);
-    u32 dstH = GraphicsImage_height(target);
-    u32 dstStride = GraphicsImage_strideBytes(target);
+    u32 dstW = Image_width(target);
+    u32 dstH = Image_height(target);
+    u32 dstStride = Image_strideBytes(target);
 
     u32 count = TextBatch_countField(batch);
     const GlyphPrim *items = TextBatch_itemsField(batch);
@@ -957,7 +965,9 @@ static bool textRenderSoftware(const TextBatch *batch, const TextAtlas *atlas,
         const GraphicsImage *aImg = TextAtlas_pageImage(atlas, g.pageIndex);
         if (!aImg)
             continue;
-        const u8 *atlasPx = (const u8*) VideoMemory_map(pool, GraphicsImage_data(aImg));
+        const u8 *atlasPx = (const u8*) ImageMemory_map(atlasPool ? atlasPool : dstPool, GraphicsImage_data(aImg));
+        if (!atlasPx && dstPool)
+            atlasPx = (const u8*) ImageMemory_map(dstPool, GraphicsImage_data(aImg));
         if (!atlasPx)
             continue;
         u32 atlasW = GraphicsImage_width(aImg);
@@ -1171,30 +1181,35 @@ static u32 textEnsureShader(Graphics *g) {
  * @param batch  queued TextBatch to render
  * @param atlas  chained glyph alpha atlas
  * @param g      active Graphics context
- * @param arena  per-frame VideoArena for glyph primitive and uniform uploads
+ * @param arena  per-frame ImageArena for glyph primitive and uniform uploads
  * @param target destination RGBA8 GraphicsImage
  * @return true on success, false on validation, upload, or draw failure
  */
 bool TextBatch_render(const TextBatch *batch, const TextAtlas *atlas,
-                      Graphics *g, VideoArena *arena, GraphicsImage *target) {
-    if (!batch || !atlas || !g || !arena || !GraphicsImage_isValid(target))
+                      Graphics *g, CompositorArena *arena, Image *target) {
+    if (!batch || !atlas || !g || !arena || !Image_isValid(target))
         return false;
     u32 count = TextBatch_countField(batch);
     if (count == 0u)
         return true;
 
+    const ImagePool *arenaPool = ImageArena_pool(arena);
+    const ImagePool *atlasPool = ImageArena_pool(TextAtlas_arenaField(atlas));
     if (textIsSoftwareDriver(Graphics_driverName(g))) {
         if (Graphics_pendingCount(g) > 0u && !Graphics_submit(g))
             return false;
-        return textRenderSoftware(batch, atlas, Graphics_pool(g), target);
+        return textRenderSoftware(batch, atlas, Graphics_pool(g), atlasPool, target);
     }
 
     u32 sid = textEnsureShader(g);
     if (sid == 0u)
         return false;
 
+    (discard) Graphics_attachPool(g, arenaPool);
+    if (atlasPool)
+        (discard) Graphics_attachPool(g, atlasPool);
+
     const GlyphPrim *items = TextBatch_itemsField(batch);
-    const VideoPool *pool = Graphics_pool(g);
     Graphics_setTarget(g, target);
 
     u32 i = 0u;
@@ -1210,27 +1225,26 @@ bool TextBatch_render(const TextBatch *batch, const TextAtlas *atlas,
             return false;
 
         bytes primBytes = (bytes) runCount * sizeof(GlyphPrim);
-        vpointer primAddr = VideoArena_alloc(arena, primBytes, VIDEO_MEMORY_DEFAULT_ALIGN);
-        vpointer uAddr = VideoArena_alloc(arena, sizeof(TextPassUniform), VIDEO_MEMORY_DEFAULT_ALIGN);
+        vpointer primAddr = ImageArena_alloc(arena, primBytes, IMAGE_MEMORY_DEFAULT_ALIGN);
+        vpointer uAddr = ImageArena_alloc(arena, sizeof(TextPassUniform), IMAGE_MEMORY_DEFAULT_ALIGN);
         if (primAddr == 0u || uAddr == 0u)
             return false;
 
-        TextPassUniform u = {
-            .dstWidth = GraphicsImage_width(target),
-            .dstHeight = GraphicsImage_height(target),
-            .dstStrideBytes = GraphicsImage_strideBytes(target),
-            .glyphCount = runCount,
-            .atlasWidth = GraphicsImage_width(aImg),
-            .atlasHeight = GraphicsImage_height(aImg),
-            .atlasStrideBytes = GraphicsImage_strideBytes(aImg),
-            ._pad0 = 0u,
-        };
+        TextPassUniform u;
+        memset(&u, 0, sizeof(TextPassUniform));
+        u.dstWidth = Image_width(target);
+        u.dstHeight = Image_height(target);
+        u.dstStrideBytes = Image_strideBytes(target);
+        u.glyphCount = runCount;
+        u.atlasWidth = GraphicsImage_width(aImg);
+        u.atlasHeight = GraphicsImage_height(aImg);
+        u.atlasStrideBytes = GraphicsImage_strideBytes(aImg);
 
-        if (!VideoMemory_write(pool, primAddr, &items[i], primBytes) ||
-            !VideoMemory_write(pool, uAddr, &u, sizeof(TextPassUniform))) {
+        if (!ImageMemory_write(arenaPool, primAddr, &items[i], primBytes) ||
+            !ImageMemory_write(arenaPool, uAddr, &u, sizeof(TextPassUniform))) {
             return false;
         }
-        if (!Graphics_drawWithSource(g, sid, aImg, primAddr, 0u, runCount, uAddr, sizeof(TextPassUniform)))
+        if (!Graphics_drawWithSource(g, sid, GraphicsImage_imageConst(aImg), primAddr, 0u, runCount, uAddr, sizeof(TextPassUniform)))
             return false;
         i = runEnd;
     }

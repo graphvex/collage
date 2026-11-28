@@ -4,12 +4,13 @@
 /**
  * text/text.h -- GPU glyph-atlas text rendering for collage.
  *
- * Owns Font, TextAtlas (CoreText-rasterized RGBA8 alpha atlas in VideoArena),
+ * Owns Font, TextAtlas (CoreText-rasterized RGBA8 alpha atlas in ImageArena),
  * GlyphPrim (64-byte instanced quad primitive), and TextBatch (forward GPU
  * instanced draw via Graphics_drawWithSource + collage_text.metal).
  */
 
 #include "graphvex.h"
+#include "nio/compositor_memory.h"
 #include "rect/rect.h"
 
 ;;CLASSNAME("Font")
@@ -119,15 +120,15 @@ typedef struct TextPassUniform {
 typedef struct TextAtlas TextAtlas;
 
 /**
- * Creates a chained 512x512 R8 glyph atlas in VideoArena for the requested font.
+ * Creates a chained 512x512 R8 glyph atlas in ImageArena for the requested font.
  * @param g           active Graphics context
- * @param arena       backing VideoArena for chained 512x512 atlas pages
+ * @param arena       backing ImageArena for chained 512x512 atlas pages
  * @param family      font family name
  * @param pixelHeight glyph height in pixels
  * @param bold        true for bold face
  * @return newly allocated TextAtlas or nullptr
  */
-TextAtlas *TextAtlas_5(Graphics *g, VideoArena *arena,
+TextAtlas *TextAtlas_5(Graphics *g, CompositorArena *arena,
                        string family, f32 pixelHeight, bool bold);
 #define TextAtlas(...) CONSTRUCTOR_DISPATCH(TextAtlas, __VA_ARGS__)
 fn TextAtlas_destroy(TextAtlas *atlas);
@@ -175,7 +176,7 @@ bool TextBatch_pushTextRangeMatrix(TextBatch *batch, TextAtlas *atlas,
 bool TextBatch_pushText(TextBatch *batch, TextAtlas *atlas,
                         f32 x, f32 y, string text, u32 colorRGBA, Rect clip);
 bool TextBatch_render(const TextBatch *batch, const TextAtlas *atlas,
-                      Graphics *g, VideoArena *arena, GraphicsImage *target);
+                      Graphics *g, CompositorArena *arena, Image *target);
 
 /** Platform CoreText hooks implemented in text_cocoa.m on Apple platforms. */
 any Compositor_textFontCreate(string family, f32 pixelHeight, bool bold,
