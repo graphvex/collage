@@ -92,6 +92,7 @@ struct TextBatch {
     GlyphPrim *items;
     u32 count;
     u32 capacity;
+    CollageClip activeClip;
 };
 
 ;;DEFINITION
@@ -315,6 +316,22 @@ static fn TextBatch_setCapField(TextBatch *b, u32 n)
 {
     if (b)
         (*b).capacity = n;
+}
+;;GETTER
+static CollageClip TextBatch_clipField(const TextBatch *b)
+{
+    if (!b)
+        return CollageClip_0();
+
+    return (*b).activeClip;
+}
+;;SETTER
+static fn TextBatch_setClipField(TextBatch *b, CollageClip clip)
+{
+    if (!b)
+        return;
+
+    (*b).activeClip = clip;
 }
 
 /** ---------------------------------------------------------------- Chained 512x512 Shelf Pages */
@@ -680,8 +697,20 @@ fn TextBatch_destroy(TextBatch *batch) {
     MemoryArena_free(Compositor_arena(), batch);
 }
 
-fn TextBatch_reset(TextBatch *batch) {
+fn TextBatch_reset(TextBatch *batch)
+{
     TextBatch_setCountField(batch, 0u);
+    TextBatch_setClipField(batch, CollageClip_0());
+}
+
+fn TextBatch_setClip(TextBatch *batch, CollageClip clip)
+{
+    TextBatch_setClipField(batch, clip);
+}
+
+fn TextBatch_clearClip(TextBatch *batch)
+{
+    TextBatch_setClipField(batch, CollageClip_0());
 }
 
 u32 TextBatch_count(const TextBatch *batch) {
@@ -701,6 +730,26 @@ static bool textBatchPushPrim(TextBatch *batch, GlyphPrim prim) {
             return false;
         TextBatch_setItemsField(batch, grown);
         TextBatch_setCapField(batch, nextCap);
+    }
+    CollageClip activeClip = TextBatch_clipField(batch);
+    if ((activeClip.flags & COLLAGE_CLIP_ACTIVE) != 0u &&
+        (activeClip.flags & (COLLAGE_CLIP_ROUNDED | COLLAGE_CLIP_MATRIX)) != 0u) {
+        prim.clipLocalX = activeClip.bounds.x;
+        prim.clipLocalY = activeClip.bounds.y;
+        prim.clipLocalW = activeClip.bounds.width;
+        prim.clipLocalH = activeClip.bounds.height;
+        prim.clipRadiusTL = activeClip.radius.topLeft;
+        prim.clipRadiusTR = activeClip.radius.topRight;
+        prim.clipRadiusBR = activeClip.radius.bottomRight;
+        prim.clipRadiusBL = activeClip.radius.bottomLeft;
+        if ((activeClip.flags & COLLAGE_CLIP_ROUNDED) != 0u)
+            prim.flags |= GLYPH_PRIM_CLIP_ROUNDED;
+
+        if ((activeClip.flags & COLLAGE_CLIP_MATRIX) != 0u) {
+            prim.flags |= GLYPH_PRIM_CLIP_MATRIX;
+            for (u32 ci = 0u; ci < 9u; ci++)
+                prim.clipInvH[ci] = activeClip.invH[ci];
+        }
     }
     TextBatch_itemsField(batch)[n] = prim;
     TextBatch_setCountField(batch, n + 1u);

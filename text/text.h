@@ -63,7 +63,9 @@ _Static_assert(sizeof(ShapedGlyph) == 32, "ShapedGlyph obeys 32-byte floor");
 
 ;;CLASSNAME("GlyphPrim")
 
-#define GLYPH_PRIM_MATRIX (1u << 0)
+#define GLYPH_PRIM_MATRIX       (1u << 0)
+#define GLYPH_PRIM_CLIP_ROUNDED (1u << 1)
+#define GLYPH_PRIM_CLIP_MATRIX  (1u << 2)
 
 typedef struct GlyphPrim {
     f32 x;
@@ -88,10 +90,19 @@ typedef struct GlyphPrim {
     f32 perspective;
     f32 h[9];
     u32 flags;
-    u32 _pad[2];
+    f32 clipLocalX;
+    f32 clipLocalY;
+    f32 clipLocalW;
+    f32 clipLocalH;
+    f32 clipRadiusTL;
+    f32 clipRadiusTR;
+    f32 clipRadiusBR;
+    f32 clipRadiusBL;
+    f32 clipInvH[9];
+    u32 _pad[1];
 } GlyphPrim;
 
-_Static_assert(sizeof(GlyphPrim) == 128, "GlyphPrim obeys 32-byte multiple (128B)");
+_Static_assert(sizeof(GlyphPrim) == 192, "GlyphPrim obeys 32-byte multiple (192B)");
 
 ;;CLASSNAME("TextAtlas")
 
@@ -156,6 +167,8 @@ TextBatch *TextBatch_1(u32 initialCapacity);
 #define TextBatch(...) CONSTRUCTOR_DISPATCH(TextBatch, __VA_ARGS__)
 fn TextBatch_destroy(TextBatch *batch);
 fn TextBatch_reset(TextBatch *batch);
+fn TextBatch_setClip(TextBatch *batch, CollageClip clip);
+fn TextBatch_clearClip(TextBatch *batch);
 u32 TextBatch_count(const TextBatch *batch);
 bool TextBatch_pushTextRange(TextBatch *batch, TextAtlas *atlas,
                              f32 x, f32 y, string text, bytes start, bytes end,
