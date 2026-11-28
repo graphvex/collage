@@ -38,12 +38,20 @@ struct RectPrim {
     float gradCenterX;
     float gradCenterY;
     float gradRadius;
+    float clipLocalX;
+    float clipLocalY;
+    float clipLocalW;
+    float clipLocalH;
+    float clipRadiusTL;
+    float clipRadiusTR;
+    float clipRadiusBR;
+    float clipRadiusBL;
+    float clipInvH[9];
     uint _pad0;
     uint _pad1;
     uint _pad2;
     uint _pad3;
     uint _pad4;
-    uint _pad5;
 };
 
 struct RectPassUniform {
@@ -53,9 +61,11 @@ struct RectPassUniform {
     uint rectCount;
 };
 
-constant uint RECT_PRIM_SHADOW   = 1u;
-constant uint RECT_PRIM_MATRIX   = 2u;
-constant uint RECT_PRIM_GRADIENT = 4u;
+constant uint RECT_PRIM_SHADOW       = 1u;
+constant uint RECT_PRIM_MATRIX       = 2u;
+constant uint RECT_PRIM_GRADIENT     = 4u;
+constant uint RECT_PRIM_CLIP_ROUNDED = 8u;
+constant uint RECT_PRIM_CLIP_MATRIX  = 16u;
 
 static inline float rectSrgbToLinear(float c) {
     return c <= 0.04045f ? c / 12.92f : pow((c + 0.055f) / 1.055f, 2.4f);
@@ -309,22 +319,42 @@ fragment float4 collage_rect_frag(RectVertOut in [[stage_in]],
         }
     }
 
+    float clipCov = 1.0f;
+    if ((r.flags & (RECT_PRIM_CLIP_ROUNDED | RECT_PRIM_CLIP_MATRIX)) != 0u &&
+        r.clipLocalW > 0.0f && r.clipLocalH > 0.0f) {
+        float2 cp = float2(wx, wy);
+        if ((r.flags & RECT_PRIM_CLIP_MATRIX) != 0u) {
+            float chw = r.clipInvH[6] * wx + r.clipInvH[7] * wy + r.clipInvH[8];
+            if (abs(chw) < 1e-5f) discard_fragment();
+            cp = float2((r.clipInvH[0] * wx + r.clipInvH[1] * wy + r.clipInvH[2]) / chw,
+                        (r.clipInvH[3] * wx + r.clipInvH[4] * wy + r.clipInvH[5]) / chw);
+        }
+        float2 cHalf = float2(r.clipLocalW * 0.5f, r.clipLocalH * 0.5f);
+        float2 cCenter = float2(r.clipLocalX + cHalf.x, r.clipLocalY + cHalf.y);
+        float cDist = rectSdRoundedBox(cp - cCenter, cHalf,
+                                       r.clipRadiusTL, r.clipRadiusTR,
+                                       r.clipRadiusBR, r.clipRadiusBL);
+        float cAa = max(fwidth(cDist), 1e-4f);
+        clipCov = clamp(0.5f - cDist / cAa, 0.0f, 1.0f);
+        if (clipCov <= 1e-4f) discard_fragment();
+    }
+
     float2 halfSize = float2(r.width * 0.5f, r.height * 0.5f);
     float2 center = float2(r.x + halfSize.x, r.y + halfSize.y);
     float dist = rectSdRoundedBox(float2(px, py) - center, halfSize,
                                   r.radiusTL, r.radiusTR, r.radiusBR, r.radiusBL);
-    float aa = max(fwidth(dist), 1.0f);
+    float aa = max(fwidth(dist), 1e-4f);
 
     if ((r.flags & RECT_PRIM_SHADOW) != 0u) {
         float sigma = max(r.shadowBlur * 0.5f, 0.5f);
-        float cov = (dist <= 0.0f)
+        float cov = ((dist <= 0.0f)
             ? 1.0f
-            : exp(-(dist * dist) / (2.0f * sigma * sigma));
+            : exp(-(dist * dist) / (2.0f * sigma * sigma))) * clipCov;
         if (cov <= 1e-4f) discard_fragment();
         return rectUnpackLinearPremul(r.fillRGBA, cov);
     }
 
-    float outerCov = clamp(0.5f - dist / aa, 0.0f, 1.0f);
+    float outerCov = clamp(0.5f - dist / aa, 0.0f, 1.0f) * clipCov;
     if (outerCov <= 0.0f) discard_fragment();
 
     bool hasGrad = ((r.flags & RECT_PRIM_GRADIENT) != 0u) && r.gradType != 0u && r.gradStopCount > 0u;

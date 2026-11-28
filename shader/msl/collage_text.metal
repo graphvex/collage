@@ -24,11 +24,29 @@ struct GlyphPrim {
     float perspective;
     float h[9];
     uint flags;
+    float clipLocalX;
+    float clipLocalY;
+    float clipLocalW;
+    float clipLocalH;
+    float clipRadiusTL;
+    float clipRadiusTR;
+    float clipRadiusBR;
+    float clipRadiusBL;
+    float clipInvH[9];
     uint _pad0;
-    uint _pad1;
 };
 
-constant uint GLYPH_PRIM_MATRIX = 1u;
+constant uint GLYPH_PRIM_MATRIX       = 1u;
+constant uint GLYPH_PRIM_CLIP_ROUNDED = 2u;
+constant uint GLYPH_PRIM_CLIP_MATRIX  = 4u;
+
+static inline float textSdRoundedBox(float2 p, float2 b, float tl, float tr, float br, float bl) {
+    float r = (p.x > 0.0f) ? ((p.y > 0.0f) ? br : tr) : ((p.y > 0.0f) ? bl : tl);
+    float maxR = min(b.x, b.y);
+    r = clamp(r, 0.0f, maxR);
+    float2 q = abs(p) - b + float2(r);
+    return min(max(q.x, q.y), 0.0f) + length(max(q, float2(0.0f))) - r;
+}
 
 struct TextPassUniform {
     uint dstWidth;
@@ -155,7 +173,27 @@ fragment float4 collage_text_frag(TextVertOut in [[stage_in]],
         }
     }
 
-    float cov = textSampleAtlasAlpha(atlas, u, in.atlasUV);
+    float clipCov = 1.0f;
+    if ((g.flags & (GLYPH_PRIM_CLIP_ROUNDED | GLYPH_PRIM_CLIP_MATRIX)) != 0u &&
+        g.clipLocalW > 0.0f && g.clipLocalH > 0.0f) {
+        float2 cp = float2(px, py);
+        if ((g.flags & GLYPH_PRIM_CLIP_MATRIX) != 0u) {
+            float chw = g.clipInvH[6] * px + g.clipInvH[7] * py + g.clipInvH[8];
+            if (abs(chw) < 1e-5f) discard_fragment();
+            cp = float2((g.clipInvH[0] * px + g.clipInvH[1] * py + g.clipInvH[2]) / chw,
+                        (g.clipInvH[3] * px + g.clipInvH[4] * py + g.clipInvH[5]) / chw);
+        }
+        float2 cHalf = float2(g.clipLocalW * 0.5f, g.clipLocalH * 0.5f);
+        float2 cCenter = float2(g.clipLocalX + cHalf.x, g.clipLocalY + cHalf.y);
+        float cDist = textSdRoundedBox(cp - cCenter, cHalf,
+                                       g.clipRadiusTL, g.clipRadiusTR,
+                                       g.clipRadiusBR, g.clipRadiusBL);
+        float cAa = max(fwidth(cDist), 1e-4f);
+        clipCov = clamp(0.5f - cDist / cAa, 0.0f, 1.0f);
+        if (clipCov <= 1e-4f) discard_fragment();
+    }
+
+    float cov = textSampleAtlasAlpha(atlas, u, in.atlasUV) * clipCov;
     if (cov <= 1e-4f) discard_fragment();
     return textUnpackLinearPremul(g.colorRGBA, cov);
 }

@@ -27,16 +27,26 @@ struct ImagePrim {
     float perspective;
     float h[9];
     uint flags;
+    float clipLocalX;
+    float clipLocalY;
+    float clipLocalW;
+    float clipLocalH;
+    float clipRadiusTL;
+    float clipRadiusTR;
+    float clipRadiusBR;
+    float clipRadiusBL;
+    float clipInvH[9];
     uint _pad0;
     uint _pad1;
     uint _pad2;
     uint _pad3;
     uint _pad4;
     uint _pad5;
-    uint _pad6;
 };
 
-constant uint IMAGE_PRIM_MATRIX = 1u;
+constant uint IMAGE_PRIM_MATRIX       = 1u;
+constant uint IMAGE_PRIM_CLIP_ROUNDED = 2u;
+constant uint IMAGE_PRIM_CLIP_MATRIX  = 4u;
 
 struct ImagePassUniform {
     uint dstWidth;
@@ -206,14 +216,34 @@ fragment float4 collage_image_frag(ImageVertOut in [[stage_in]],
         }
     }
 
-    float cov = 1.0f;
+    float clipCov = 1.0f;
+    if ((p.flags & (IMAGE_PRIM_CLIP_ROUNDED | IMAGE_PRIM_CLIP_MATRIX)) != 0u &&
+        p.clipLocalW > 0.0f && p.clipLocalH > 0.0f) {
+        float2 cp = float2(wx, wy);
+        if ((p.flags & IMAGE_PRIM_CLIP_MATRIX) != 0u) {
+            float chw = p.clipInvH[6] * wx + p.clipInvH[7] * wy + p.clipInvH[8];
+            if (abs(chw) < 1e-5f) discard_fragment();
+            cp = float2((p.clipInvH[0] * wx + p.clipInvH[1] * wy + p.clipInvH[2]) / chw,
+                        (p.clipInvH[3] * wx + p.clipInvH[4] * wy + p.clipInvH[5]) / chw);
+        }
+        float2 cHalf = float2(p.clipLocalW * 0.5f, p.clipLocalH * 0.5f);
+        float2 cCenter = float2(p.clipLocalX + cHalf.x, p.clipLocalY + cHalf.y);
+        float cDist = imgSdRoundedBox(cp - cCenter, cHalf,
+                                      p.clipRadiusTL, p.clipRadiusTR,
+                                      p.clipRadiusBR, p.clipRadiusBL);
+        float cAa = max(fwidth(cDist), 1e-4f);
+        clipCov = clamp(0.5f - cDist / cAa, 0.0f, 1.0f);
+        if (clipCov <= 1e-4f) discard_fragment();
+    }
+
+    float cov = clipCov;
     if (p.radiusTL > 0.0f || p.radiusTR > 0.0f || p.radiusBR > 0.0f || p.radiusBL > 0.0f) {
         float2 halfSize = float2(p.width * 0.5f, p.height * 0.5f);
         float2 center = float2(p.x + halfSize.x, p.y + halfSize.y);
         float dist = imgSdRoundedBox(in.localPos - center, halfSize,
                                      p.radiusTL, p.radiusTR, p.radiusBR, p.radiusBL);
-        float aa = max(fwidth(dist), 1.0f);
-        cov = clamp(0.5f - dist / aa, 0.0f, 1.0f);
+        float aa = max(fwidth(dist), 1e-4f);
+        cov *= clamp(0.5f - dist / aa, 0.0f, 1.0f);
         if (cov <= 1e-4f) discard_fragment();
     }
 
