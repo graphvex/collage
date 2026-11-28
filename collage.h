@@ -14,6 +14,7 @@
 
 #include "vex.h"
 #include "graphvex.h"
+#include "nio/compositor_memory.h"
 
 /** One Type Registry Law: collage owns 0x0140 - 0x017F. */
 #define ID_COLLAGE_RECT               0x0140u
