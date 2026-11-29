@@ -10,7 +10,7 @@
 
 _Static_assert(offsetof(CompositeSurface, base) == 0, "CompositeSurface must inherit Surface at offset 0");
 
-;;INHERITS("Surface")
+;;INHERITS(Surface)
 ;;DEFINITION
 /**
  * ============================================================================

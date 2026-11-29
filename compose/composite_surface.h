@@ -18,7 +18,7 @@
 #include "schedule/schedule.h"
 
 ;;CLASSNAME("CompositeSurface")
-;;INHERITS("Surface")
+;;INHERITS(Surface)
 
 /**
  * Compositing workspace inheriting graphvex Surface at offset 0.
