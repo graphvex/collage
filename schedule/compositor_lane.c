@@ -1,3 +1,4 @@
+#include "type/re_type.h"
 #include "vex.h"
 #include "schedule/compositor_lane_internal.h"
 #include "nio/compositor_memory.h"

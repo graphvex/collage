@@ -5,6 +5,7 @@
  * software-uma fallback performs linear-light premultiplied blending for headless tests.
  */
 
+#include "type/re_type.h"
 #include "vex.h"
 #include "text/text_internal.h"
 #include "nio/compositor_memory.h"

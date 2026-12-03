@@ -1,5 +1,6 @@
 /** source/source.c -- SceneSource, disk image loading, and GPU textured-quad rendering. */
 
+#include "type/re_type.h"
 #include "vex.h"
 #include "source/source_internal.h"
 #include "nio/compositor_memory.h"
