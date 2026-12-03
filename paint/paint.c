@@ -1,7 +1,7 @@
 /** paint/paint.c -- Rect-First forward GPU painter over graphvex Graphics_*. */
 
 #include "vex.h"
-#include "paint/paint.h"
+#include "paint/paint_internal.h"
 #include "nio/graphvex_memory.h"
 
 #include <math.h>
@@ -10,21 +10,6 @@
 #define RECT_BATCH_DEFAULT_CAP 64u
 #define ID_COLLAGE_RECT_BATCH  0x0154u
 #define ID_COLLAGE_RECT_PRIMS  0x0155u
-
-/**
- * Opaque RectBatch backing storage.
- * RectPrim *items - arena-allocated array of rect primitives
- * u32 count - active primitive count
- * u32 capacity - allocated primitive slots
- * u32 _pad - alignment padding
- */
-struct RectBatch {
-    RectPrim *items;
-    u32 count;
-    u32 capacity;
-    u32 _pad;
-    CollageClip activeClip;
-};
 
 ;;DEFINITION
 /**
@@ -48,77 +33,127 @@ struct RectBatch {
 /** ---------------------------------------------------------------- Internal accessors */
 
 ;;GETTER
-static RectPrim *RectBatch_items(const RectBatch *b)
+private RectPrim *RectBatch_items(RectBatch b)
 {
-    return b ? (*b).items : nullptr;
-}
-;;SETTER
-static fn RectBatch_setItems(RectBatch *b, RectPrim *v)
-{
-    if (b)
-        (*b).items = v;
-}
-;;GETTER
-static u32 RectBatch_countField(const RectBatch *b)
-{
-    return b ? (*b).count : 0u;
-}
-;;SETTER
-static fn RectBatch_setCountField(RectBatch *b, u32 v)
-{
-    if (b)
-        (*b).count = v;
-}
-;;GETTER
-static u32 RectBatch_capacityField(const RectBatch *b)
-{
-    return b ? (*b).capacity : 0u;
-}
-;;SETTER
-static fn RectBatch_setCapacityField(RectBatch *b, u32 v)
-{
-    if (b)
-        (*b).capacity = v;
-}
-;;GETTER
-static CollageClip RectBatch_clipField(const RectBatch *b)
-{
-    if (!b)
-        return CollageClip_0();
+    RectBatchData *x = b.pointer;
 
-    return (*b).activeClip;
+    if (!x || x == FREED)
+        return nullptr;
+
+    return (*x).items;
 }
+
 ;;SETTER
-static fn RectBatch_setClipField(RectBatch *b, CollageClip clip)
+private fn RectBatch_setItems(RectBatch b, RectPrim *v)
 {
-    if (!b)
+    RectBatchData *x = b.pointer;
+
+    if (!x || x == FREED)
         return;
 
-    (*b).activeClip = clip;
+    (*x).items = v;
+}
+
+;;GETTER
+private u32 RectBatch_countField(RectBatch b)
+{
+    RectBatchData *x = b.pointer;
+
+    if (!x || x == FREED)
+        return 0u;
+
+    return (*x).count;
+}
+
+;;SETTER
+private fn RectBatch_setCountField(RectBatch b, u32 v)
+{
+    RectBatchData *x = b.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).count = v;
+}
+
+;;GETTER
+private u32 RectBatch_capacityField(RectBatch b)
+{
+    RectBatchData *x = b.pointer;
+
+    if (!x || x == FREED)
+        return 0u;
+
+    return (*x).capacity;
+}
+
+;;SETTER
+private fn RectBatch_setCapacityField(RectBatch b, u32 v)
+{
+    RectBatchData *x = b.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).capacity = v;
+}
+
+;;GETTER
+private CollageClip RectBatch_clipField(RectBatch b)
+{
+    RectBatchData *x = b.pointer;
+
+    if (!x || x == FREED)
+        return CollageClip_0();
+
+    return (*x).activeClip;
+}
+
+;;SETTER
+private fn RectBatch_setClipField(RectBatch b, CollageClip clip)
+{
+    RectBatchData *x = b.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).activeClip = clip;
 }
 
 /** ---------------------------------------------------------------- Lifecycle */
 
-static RectPrim *RectBatch_initItems(u32 cap) {
+private RectPrim *RectBatch_initItems(u32 cap)
+{
     return (RectPrim*) MemoryArena_alloc(Graphvex_arena(), 0, (bytes) cap * sizeof(RectPrim));
 }
 
 ;;DECONSTRUCT
-static fn RectBatch_items_destroy(RectPrim *items) {
+private fn RectBatch_items_destroy(RectPrim *items)
+{
     if (items)
         MemoryArena_free(Graphvex_arena(), items);
 }
 
-static RectBatch *RectBatch_init(u32 initialCapacity) {
+private RectBatch RectBatch_init(u32 initialCapacity)
+{
+    RectBatch empty;
+    empty.id = 0u;
+    empty.pointer = nullptr;
+
     u32 cap = initialCapacity > 0u ? initialCapacity : RECT_BATCH_DEFAULT_CAP;
-    RectBatch *b = (RectBatch*) MemoryArena_alloc(Graphvex_arena(), 0, sizeof(RectBatch));
-    if (!b)
-        return nullptr;
-    memset(b, 0, sizeof(RectBatch));
+    RectBatchData *data = (RectBatchData*) MemoryArena_alloc(Graphvex_arena(), TYPE_BYTE_ARRAY, sizeof(RectBatchData));
+    if (!data)
+        return empty;
+
+    memset(data, 0, sizeof(RectBatchData));
+    RectBatch b;
+    b.id = TYPE_BYTE_ARRAY;
+    b.pointer = data;
+
     RectPrim *items = RectBatch_initItems(cap);
     if (!items) {
-        RectBatch_destroy(b);
-        return nullptr;
+        RectBatch_destroy(&b);
+        return empty;
     }
     RectBatch_setItems(b, items);
     RectBatch_setCountField(b, 0u);
@@ -127,44 +162,52 @@ static RectBatch *RectBatch_init(u32 initialCapacity) {
 }
 
 ;;CONSTRUCTOR
-RectBatch *RectBatch_1(u32 initialCapacity) {
+RectBatch RectBatch_1(u32 initialCapacity)
+{
     return RectBatch_init(initialCapacity);
 }
 
 ;;DECONSTRUCT
-fn RectBatch_destroy(RectBatch *batch) {
-    if (!batch)
-        return;
-    RectBatch_items_destroy(RectBatch_items(batch));
-    MemoryArena_free(Graphvex_arena(), batch);
-}
-
-fn RectBatch_reset(RectBatch *batch)
+fn RectBatch_destroy(RectBatch *batch)
 {
     if (!batch)
+        return;
+
+    RectBatch handle = *batch;
+    if (!handle.pointer || handle.pointer == FREED)
+        return;
+
+    RectBatch_items_destroy(RectBatch_items(handle));
+    Object_free(*batch);
+}
+
+fn RectBatch_reset(RectBatch batch)
+{
+    if (!batch.pointer || batch.pointer == FREED)
         return;
 
     RectBatch_setCountField(batch, 0u);
     RectBatch_setClipField(batch, CollageClip_0());
 }
 
-fn RectBatch_setClip(RectBatch *batch, CollageClip clip)
+fn RectBatch_setClip(RectBatch batch, CollageClip clip)
 {
     RectBatch_setClipField(batch, clip);
 }
 
-fn RectBatch_clearClip(RectBatch *batch)
+fn RectBatch_clearClip(RectBatch batch)
 {
     RectBatch_setClipField(batch, CollageClip_0());
 }
 
-u32 RectBatch_count(const RectBatch *batch) {
+u32 RectBatch_count(RectBatch batch)
+{
     return RectBatch_countField(batch);
 }
 
 /** ---------------------------------------------------------------- Builders */
 
-static bool rectBatchGrow(RectBatch *batch, u32 needed) {
+private bool rectBatchGrow(RectBatch batch, u32 needed) {
     u32 cap = RectBatch_capacityField(batch);
     if (needed <= cap)
         return true;
@@ -211,9 +254,9 @@ static RectPrim rectApplyActiveClip(RectPrim p, CollageClip clip)
     return p;
 }
 
-bool RectBatch_push(RectBatch *batch, RectPrim prim)
+bool RectBatch_push(RectBatch batch, RectPrim prim)
 {
-    if (!batch)
+    if (!batch.pointer || batch.pointer == FREED)
         return false;
 
     u32 count = RectBatch_countField(batch);
@@ -313,7 +356,7 @@ Gradient Gradient_addStop(Gradient grad, f32 position, u32 colorRGBA)
     return grad;
 }
 
-bool RectBatch_pushRectMatrix(RectBatch *batch, Rect bounds, CornerRadius radius,
+bool RectBatch_pushRectMatrix(RectBatch batch, Rect bounds, CornerRadius radius,
                               u32 fillRGBA, const Gradient *grad, u32 borderRGBA,
                               f32 borderTop, f32 borderRight,
                               f32 borderBottom, f32 borderLeft,
@@ -371,7 +414,7 @@ bool RectBatch_pushRectMatrix(RectBatch *batch, Rect bounds, CornerRadius radius
     return RectBatch_push(batch, rectWithClip(p, clip));
 }
 
-bool RectBatch_pushShadowMatrix(RectBatch *batch, Rect bounds, CornerRadius radius,
+bool RectBatch_pushShadowMatrix(RectBatch batch, Rect bounds, CornerRadius radius,
                                 u32 shadowRGBA, f32 blurRadius,
                                 const f32 h[9], Rect clip)
 {
@@ -397,7 +440,7 @@ bool RectBatch_pushShadowMatrix(RectBatch *batch, Rect bounds, CornerRadius radi
     return RectBatch_push(batch, rectWithClip(p, clip));
 }
 
-bool RectBatch_pushRectTransform(RectBatch *batch, Rect bounds, CornerRadius radius,
+bool RectBatch_pushRectTransform(RectBatch batch, Rect bounds, CornerRadius radius,
                                  u32 fillRGBA, u32 borderRGBA,
                                  f32 borderTop, f32 borderRight,
                                  f32 borderBottom, f32 borderLeft,
@@ -440,7 +483,7 @@ bool RectBatch_pushRectTransform(RectBatch *batch, Rect bounds, CornerRadius rad
     return RectBatch_push(batch, rectWithClip(p, clip));
 }
 
-bool RectBatch_pushRectBorderEdges(RectBatch *batch, Rect bounds, CornerRadius radius,
+bool RectBatch_pushRectBorderEdges(RectBatch batch, Rect bounds, CornerRadius radius,
                                    u32 fillRGBA, u32 borderRGBA,
                                    f32 borderTop, f32 borderRight,
                                    f32 borderBottom, f32 borderLeft,
@@ -450,7 +493,7 @@ bool RectBatch_pushRectBorderEdges(RectBatch *batch, Rect bounds, CornerRadius r
                                        0.0f, 0.0f, rotationRad, 0.0f, pivotX, pivotY, clip);
 }
 
-bool RectBatch_pushRectRotated(RectBatch *batch, Rect bounds, CornerRadius radius,
+bool RectBatch_pushRectRotated(RectBatch batch, Rect bounds, CornerRadius radius,
                                u32 fillRGBA, u32 borderRGBA, f32 borderWidth,
                                f32 rotationRad, f32 pivotX, f32 pivotY, Rect clip) {
     return RectBatch_pushRectBorderEdges(batch, bounds, radius, fillRGBA, borderRGBA,
@@ -458,13 +501,13 @@ bool RectBatch_pushRectRotated(RectBatch *batch, Rect bounds, CornerRadius radiu
                                          rotationRad, pivotX, pivotY, clip);
 }
 
-bool RectBatch_pushRect(RectBatch *batch, Rect bounds, CornerRadius radius,
+bool RectBatch_pushRect(RectBatch batch, Rect bounds, CornerRadius radius,
                         u32 fillRGBA, u32 borderRGBA, f32 borderWidth, Rect clip) {
     return RectBatch_pushRectRotated(batch, bounds, radius, fillRGBA, borderRGBA,
                                      borderWidth, 0.0f, 0.0f, 0.0f, clip);
 }
 
-bool RectBatch_pushShadowTransform(RectBatch *batch, Rect bounds, CornerRadius radius,
+bool RectBatch_pushShadowTransform(RectBatch batch, Rect bounds, CornerRadius radius,
                                    u32 shadowRGBA, f32 blurRadius,
                                    f32 rotXRad, f32 rotYRad, f32 rotZRad,
                                    f32 perspective, f32 pivotX, f32 pivotY, Rect clip) {
@@ -492,20 +535,20 @@ bool RectBatch_pushShadowTransform(RectBatch *batch, Rect bounds, CornerRadius r
     return RectBatch_push(batch, rectWithClip(p, clip));
 }
 
-bool RectBatch_pushShadowRotated(RectBatch *batch, Rect bounds, CornerRadius radius,
+bool RectBatch_pushShadowRotated(RectBatch batch, Rect bounds, CornerRadius radius,
                                  u32 shadowRGBA, f32 blurRadius,
                                  f32 rotationRad, f32 pivotX, f32 pivotY, Rect clip) {
     return RectBatch_pushShadowTransform(batch, bounds, radius, shadowRGBA, blurRadius,
                                          0.0f, 0.0f, rotationRad, 0.0f, pivotX, pivotY, clip);
 }
 
-bool RectBatch_pushShadow(RectBatch *batch, Rect bounds, CornerRadius radius,
+bool RectBatch_pushShadow(RectBatch batch, Rect bounds, CornerRadius radius,
                           u32 shadowRGBA, f32 blurRadius, Rect clip) {
     return RectBatch_pushShadowRotated(batch, bounds, radius, shadowRGBA, blurRadius,
                                        0.0f, 0.0f, 0.0f, clip);
 }
 
-bool RectBatch_pushCircle(RectBatch *batch, f32 cx, f32 cy, f32 radius,
+bool RectBatch_pushCircle(RectBatch batch, f32 cx, f32 cy, f32 radius,
                           u32 fillRGBA, u32 borderRGBA, f32 borderWidth, Rect clip) {
     Rect bounds = Rect(cx - radius, cy - radius, radius * 2.0f, radius * 2.0f);
     CornerRadius cr = CornerRadius(radius);
@@ -695,8 +738,8 @@ static fn rectExpandBounds(f32 x, f32 y, bool *hasAny,
         *maxY = y;
 }
 
-static bool rectSwRenderPass(const ImagePool *pool, const Image *target,
-                             const RectPrim *prims, u32 count)
+private bool rectSwRenderPass(ImagePool pool, const Image *target,
+                              const RectPrim *prims, u32 count)
 {
     const GraphicsImage *gi = Image_asGraphicsConst(target);
     if (!gi)
@@ -1044,15 +1087,16 @@ static bool rectSwRenderPass(const ImagePool *pool, const Image *target,
 
 /** ---------------------------------------------------------------- GPU dispatch with per-Graphics shader cache */
 
-static Graphics *s_cachedGraphics = nullptr;
-static u32 s_cachedRectShader = 0u;
+private any s_cachedGraphicsPtr = nullptr;
+private u32 s_cachedRectShader = 0u;
 
 /**
  * Returns true when the active Graphics driver is the CPU software-uma fallback.
  * @param g active Graphics context
  * @return true if driver name starts with "soft", false on GPU drivers
  */
-static bool rectIsSoftwareDriver(const Graphics *g) {
+private bool rectIsSoftwareDriver(Graphics g)
+{
     string name = Graphics_driverName(g);
     return name != nullptr && name[0] == 's' && name[1] == 'o' && name[2] == 'f' && name[3] == 't';
 }
@@ -1063,10 +1107,12 @@ static bool rectIsSoftwareDriver(const Graphics *g) {
  * @param g active Graphics context
  * @return non-zero render shader ID on success, or 0 on registration failure
  */
-static u32 rectEnsureShader(Graphics *g) {
-    if (s_cachedGraphics == g && s_cachedRectShader != 0u)
+private u32 rectEnsureShader(Graphics g)
+{
+    if (s_cachedGraphicsPtr == g.pointer && s_cachedRectShader != 0u)
         return s_cachedRectShader;
-    static string paths[4] = {
+
+    private string paths[4] = {
         "vex/graphvex/compositor/shader/msl/collage_rect.metal",
         "worktree/vex/graphvex/compositor/shader/msl/collage_rect.metal",
         "shader/msl/collage_rect.metal",
@@ -1075,8 +1121,9 @@ static u32 rectEnsureShader(Graphics *g) {
     u32 id = 0u;
     for (u32 i = 0u; i < 4u && id == 0u; i++)
         id = Graphics_registerRender(g, paths[i], "collage_rect_vert:collage_rect_frag");
+
     if (id != 0u) {
-        s_cachedGraphics = g;
+        s_cachedGraphicsPtr = g.pointer;
         s_cachedRectShader = id;
     }
     return id;
@@ -1093,22 +1140,26 @@ static u32 rectEnsureShader(Graphics *g) {
  * @param target destination RGBA8 GraphicsImage
  * @return true on success, false on validation, upload, or draw failure
  */
-bool RectBatch_render(const RectBatch *batch, Graphics *g, CompositorArena *arena,
+bool RectBatch_render(RectBatch batch, Graphics g, CompositorArena arena,
                       Image *target)
 {
-    if (!batch || !g || !arena || !Image_isValid(target))
+    if (!batch.pointer || batch.pointer == FREED ||
+        !g.pointer || g.pointer == FREED ||
+        !arena.pointer || arena.pointer == FREED ||
+        !Image_isValid(target)) {
         return false;
+    }
 
     u32 count = RectBatch_countField(batch);
     if (count == 0u)
         return true;
 
-    const ImagePool *arenaPool = ImageArena_pool(arena);
+    ImagePool arenaPool = ImageArena_pool(arena);
     if (rectIsSoftwareDriver(g)) {
         if (!Graphics_submit(g))
             return false;
 
-        const ImagePool *tPool = ImageMemory_contains(arenaPool, GraphicsImage_data(Image_asGraphicsConst(target)), 1u)
+        ImagePool tPool = ImageMemory_contains(arenaPool, GraphicsImage_data(Image_asGraphicsConst(target)), 1u)
             ? arenaPool
             : Graphics_pool(g);
         return rectSwRenderPass(tPool, target, RectBatch_items(batch), count);

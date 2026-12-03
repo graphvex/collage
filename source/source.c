@@ -40,23 +40,23 @@ SceneSource SceneSource_3(const Image *sceneImage, u64 sceneVersion, Rect eventR
     return s;
 }
 
-static bool sourceIsSoftwareDriver(const Graphics *g)
+private bool sourceIsSoftwareDriver(Graphics g)
 {
     string name = Graphics_driverName(g);
     return name != nullptr && name[0] == 's' && name[1] == 'o' && name[2] == 'f' && name[3] == 't';
 }
 
-static Graphics *s_imgCachedGraphics = nullptr;
-static u32 s_imgCachedShader = 0u;
+private any s_imgCachedGraphicsPtr = nullptr;
+private u32 s_imgCachedShader = 0u;
 
 static f32 srcClamp(f32 v, f32 lo, f32 hi)
 {
     return v < lo ? lo : (v > hi ? hi : v);
 }
 
-static u32 sourceEnsureImageShader(Graphics *g)
+private u32 sourceEnsureImageShader(Graphics g)
 {
-    if (s_imgCachedGraphics == g && s_imgCachedShader != 0u)
+    if (s_imgCachedGraphicsPtr == g.pointer && s_imgCachedShader != 0u)
         return s_imgCachedShader;
 
     static string paths[4] = {
@@ -69,16 +69,16 @@ static u32 sourceEnsureImageShader(Graphics *g)
     for (u32 i = 0u; i < 4u && id == 0u; i++)
         id = Graphics_registerRender(g, paths[i], "collage_image_vert:collage_image_frag");
     if (id != 0u) {
-        s_imgCachedGraphics = g;
+        s_imgCachedGraphicsPtr = g.pointer;
         s_imgCachedShader = id;
     }
     return id;
 }
 
-bool Compositor_loadImageFile(Graphics *g, ImageArena *arena, string path,
+bool Compositor_loadImageFile(Graphics g, ImageArena arena, string path,
                               u32 maxDimension, GraphicsImage *outImage)
 {
-    if (!g || !arena || !path || !outImage)
+    if (!g.pointer || g.pointer == FREED || !arena.pointer || arena.pointer == FREED || !path || !outImage)
         return false;
 
     u8 *pixels = nullptr;
@@ -93,7 +93,7 @@ bool Compositor_loadImageFile(Graphics *g, ImageArena *arena, string path,
         return false;
     }
 
-    const ImagePool *pool = ImageArena_pool(arena);
+    ImagePool pool = ImageArena_pool(arena);
     u8 *dst = (u8*) ImageMemory_map(pool, GraphicsImage_data(&img));
     if (!dst) {
         Compositor_freeDecodedRgba8(pixels);
@@ -111,62 +111,114 @@ bool Compositor_loadImageFile(Graphics *g, ImageArena *arena, string path,
 }
 
 ;;GETTER
-static GraphicsImage *animFramesField(const AnimatedImage *a)
+private GraphicsImage *animFramesField(AnimatedImage a)
 {
-    return a ? (*a).frames : nullptr;
-}
-;;SETTER
-static fn animSetFramesField(AnimatedImage *a, GraphicsImage *f)
-{
-    if (a)
-        (*a).frames = f;
-}
-;;GETTER
-static u32 *animDelaysField(const AnimatedImage *a)
-{
-    return a ? (*a).delaysMs : nullptr;
-}
-;;SETTER
-static fn animSetDelaysField(AnimatedImage *a, u32 *d)
-{
-    if (a)
-        (*a).delaysMs = d;
-}
-;;GETTER
-static u32 animCountField(const AnimatedImage *a)
-{
-    return a ? (*a).frameCount : 0u;
-}
-;;SETTER
-static fn animSetCountField(AnimatedImage *a, u32 n)
-{
-    if (a)
-        (*a).frameCount = n;
-}
-;;GETTER
-static u32 animWidthField(const AnimatedImage *a)
-{
-    return a ? (*a).width : 0u;
-}
-;;SETTER
-static fn animSetSizeFields(AnimatedImage *a, u32 w, u32 h)
-{
-    if (!a)
-        return;
-    (*a).width = w;
-    (*a).height = h;
-}
-;;GETTER
-static u32 animHeightField(const AnimatedImage *a)
-{
-    return a ? (*a).height : 0u;
+    AnimatedImageData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return nullptr;
+
+    return (*x).frames;
 }
 
-AnimatedImage *Compositor_loadAnimatedImageFile(Graphics *g, ImageArena *arena,
+;;SETTER
+private fn animSetFramesField(AnimatedImage a, GraphicsImage *f)
+{
+    AnimatedImageData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).frames = f;
+}
+
+;;GETTER
+private u32 *animDelaysField(AnimatedImage a)
+{
+    AnimatedImageData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return nullptr;
+
+    return (*x).delaysMs;
+}
+
+;;SETTER
+private fn animSetDelaysField(AnimatedImage a, u32 *d)
+{
+    AnimatedImageData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).delaysMs = d;
+}
+
+;;GETTER
+private u32 animCountField(AnimatedImage a)
+{
+    AnimatedImageData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return 0u;
+
+    return (*x).frameCount;
+}
+
+;;SETTER
+private fn animSetCountField(AnimatedImage a, u32 n)
+{
+    AnimatedImageData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).frameCount = n;
+}
+
+;;GETTER
+private u32 animWidthField(AnimatedImage a)
+{
+    AnimatedImageData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return 0u;
+
+    return (*x).width;
+}
+
+;;SETTER
+private fn animSetSizeFields(AnimatedImage a, u32 w, u32 h)
+{
+    AnimatedImageData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).width = w;
+    (*x).height = h;
+}
+
+;;GETTER
+private u32 animHeightField(AnimatedImage a)
+{
+    AnimatedImageData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return 0u;
+
+    return (*x).height;
+}
+
+AnimatedImage Compositor_loadAnimatedImageFile(Graphics g, ImageArena arena,
                                                 string path, u32 maxDimension)
 {
-    if (!g || !arena || !path)
-        return nullptr;
+    AnimatedImage empty;
+    empty.id = 0u;
+    empty.pointer = nullptr;
+
+    if (!g.pointer || g.pointer == FREED || !arena.pointer || arena.pointer == FREED || !path)
+        return empty;
 
     u8 **rawFrames = nullptr;
     u32 *rawDelays = nullptr;
@@ -174,22 +226,25 @@ AnimatedImage *Compositor_loadAnimatedImageFile(Graphics *g, ImageArena *arena,
     u32 w = 0u;
     u32 h = 0u;
     if (!Compositor_decodeGifFrames(path, maxDimension, &rawFrames, &rawDelays, &count, &w, &h))
-        return nullptr;
+        return empty;
 
-    AnimatedImage *anim = (AnimatedImage*) MemoryArena_alloc(Compositor_arena(), 0, sizeof(AnimatedImage));
+    AnimatedImageData *data = (AnimatedImageData*) MemoryArena_alloc(Compositor_arena(), TYPE_BYTE_ARRAY, sizeof(AnimatedImageData));
     GraphicsImage *frames = (GraphicsImage*) MemoryArena_alloc(Compositor_arena(), 0, (bytes) count * sizeof(GraphicsImage));
     u32 *delays = (u32*) MemoryArena_alloc(Compositor_arena(), 0, (bytes) count * sizeof(u32));
-    if (!anim || !frames || !delays) {
-        MemoryArena_free(Compositor_arena(), anim);
+    if (!data || !frames || !delays) {
+        MemoryArena_free(Compositor_arena(), data);
         MemoryArena_free(Compositor_arena(), frames);
         MemoryArena_free(Compositor_arena(), delays);
         Compositor_freeDecodedGifFrames(rawFrames, rawDelays, count);
-        return nullptr;
+        return empty;
     }
 
-    memset(anim, 0, sizeof(AnimatedImage));
+    memset(data, 0, sizeof(AnimatedImageData));
+    AnimatedImage anim;
+    anim.id = TYPE_BYTE_ARRAY;
+    anim.pointer = data;
     memset(frames, 0, (bytes) count * sizeof(GraphicsImage));
-    const ImagePool *pool = ImageArena_pool(arena);
+    ImagePool pool = ImageArena_pool(arena);
     u32 validCount = 0u;
     for (u32 i = 0u; i < count; i++) {
         GraphicsImage img = GraphicsImage(g, arena, w, h, PIXEL_FORMAT_RGBA8_UNORM);
@@ -211,8 +266,8 @@ AnimatedImage *Compositor_loadAnimatedImageFile(Graphics *g, ImageArena *arena,
     if (validCount == 0u) {
         MemoryArena_free(Compositor_arena(), delays);
         MemoryArena_free(Compositor_arena(), frames);
-        MemoryArena_free(Compositor_arena(), anim);
-        return nullptr;
+        Object_free(anim);
+        return empty;
     }
 
     animSetFramesField(anim, frames);
@@ -222,29 +277,36 @@ AnimatedImage *Compositor_loadAnimatedImageFile(Graphics *g, ImageArena *arena,
     return anim;
 }
 
-AnimatedImage *Compositor_proceduralAnimatedImage(Graphics *g, ImageArena *arena,
+AnimatedImage Compositor_proceduralAnimatedImage(Graphics g, ImageArena arena,
                                                     u32 width, u32 height, u32 frameCount)
 {
-    if (!g || !arena || width == 0u || height == 0u)
-        return nullptr;
+    AnimatedImage empty;
+    empty.id = 0u;
+    empty.pointer = nullptr;
+
+    if (!g.pointer || g.pointer == FREED || !arena.pointer || arena.pointer == FREED || width == 0u || height == 0u)
+        return empty;
 
     u32 count = frameCount > 0u ? frameCount : 16u;
     if (count > 120u)
         count = 120u;
 
-    AnimatedImage *anim = (AnimatedImage*) MemoryArena_alloc(Compositor_arena(), 0, sizeof(AnimatedImage));
+    AnimatedImageData *data = (AnimatedImageData*) MemoryArena_alloc(Compositor_arena(), TYPE_BYTE_ARRAY, sizeof(AnimatedImageData));
     GraphicsImage *frames = (GraphicsImage*) MemoryArena_alloc(Compositor_arena(), 0, (bytes) count * sizeof(GraphicsImage));
     u32 *delays = (u32*) MemoryArena_alloc(Compositor_arena(), 0, (bytes) count * sizeof(u32));
-    if (!anim || !frames || !delays) {
-        MemoryArena_free(Compositor_arena(), anim);
+    if (!data || !frames || !delays) {
+        MemoryArena_free(Compositor_arena(), data);
         MemoryArena_free(Compositor_arena(), frames);
         MemoryArena_free(Compositor_arena(), delays);
-        return nullptr;
+        return empty;
     }
 
-    memset(anim, 0, sizeof(AnimatedImage));
+    memset(data, 0, sizeof(AnimatedImageData));
+    AnimatedImage anim;
+    anim.id = TYPE_BYTE_ARRAY;
+    anim.pointer = data;
     memset(frames, 0, (bytes) count * sizeof(GraphicsImage));
-    const ImagePool *pool = ImageArena_pool(arena);
+    ImagePool pool = ImageArena_pool(arena);
 
     for (u32 f = 0u; f < count; f++) {
         GraphicsImage img = GraphicsImage(g, arena, width, height, PIXEL_FORMAT_RGBA8_UNORM);
@@ -294,42 +356,46 @@ fn AnimatedImage_destroy(AnimatedImage *anim)
     if (!anim)
         return;
 
-    MemoryArena_free(Compositor_arena(), animDelaysField(anim));
-    MemoryArena_free(Compositor_arena(), animFramesField(anim));
-    MemoryArena_free(Compositor_arena(), anim);
+    AnimatedImage handle = *anim;
+    if (!handle.pointer || handle.pointer == FREED)
+        return;
+
+    MemoryArena_free(Compositor_arena(), animDelaysField(handle));
+    MemoryArena_free(Compositor_arena(), animFramesField(handle));
+    Object_free(*anim);
 }
 
-u32 AnimatedImage_frameCount(const AnimatedImage *anim)
+u32 AnimatedImage_frameCount(AnimatedImage anim)
 {
     return animCountField(anim);
 }
 
-u32 AnimatedImage_frameDelayMs(const AnimatedImage *anim, u32 index)
+u32 AnimatedImage_frameDelayMs(AnimatedImage anim, u32 index)
 {
     u32 n = animCountField(anim);
     u32 *d = animDelaysField(anim);
-    if (!anim || !d || index >= n)
+    if (!anim.pointer || anim.pointer == FREED || !d || index >= n)
         return 100u;
 
     return d[index] > 0u ? d[index] : 100u;
 }
 
-GraphicsImage AnimatedImage_frame(const AnimatedImage *anim, u32 index)
+GraphicsImage AnimatedImage_frame(AnimatedImage anim, u32 index)
 {
     u32 n = animCountField(anim);
     GraphicsImage *f = animFramesField(anim);
-    if (!anim || !f || n == 0u)
+    if (!anim.pointer || anim.pointer == FREED || !f || n == 0u)
         return GraphicsImage();
 
     return f[index % n];
 }
 
-u32 AnimatedImage_width(const AnimatedImage *anim)
+u32 AnimatedImage_width(AnimatedImage anim)
 {
     return animWidthField(anim);
 }
 
-u32 AnimatedImage_height(const AnimatedImage *anim)
+u32 AnimatedImage_height(AnimatedImage anim)
 {
     return animHeightField(anim);
 }
@@ -401,8 +467,8 @@ static bool sourceInvertH3(const f32 h[9], f32 inv[9])
     return true;
 }
 
-static bool sourceSwDrawImage(const ImagePool *dstPool, const ImagePool *srcPool,
-                              const Image *target, const Image *src, ImagePrim p)
+private bool sourceSwDrawImage(ImagePool dstPool, ImagePool srcPool,
+                               const Image *target, const Image *src, ImagePrim p)
 {
     const GraphicsImage *dstGi = Image_asGraphicsConst(target);
     const GraphicsImage *srcGi = Image_asGraphicsConst(src);
@@ -413,11 +479,12 @@ static bool sourceSwDrawImage(const ImagePool *dstPool, const ImagePool *srcPool
         return Image_isBacking(src);
 
     u8 *dst = (u8*) ImageMemory_map(dstPool, GraphicsImage_data(dstGi));
-    if (!dst && srcPool)
+    if (!dst && srcPool.pointer && srcPool.pointer != FREED)
         dst = (u8*) ImageMemory_map(srcPool, GraphicsImage_data(dstGi));
 
-    const u8 *sbuf = (const u8*) ImageMemory_map(srcPool ? srcPool : dstPool, GraphicsImage_data(srcGi));
-    if (!sbuf && dstPool)
+    ImagePool primaryPool = (srcPool.pointer && srcPool.pointer != FREED) ? srcPool : dstPool;
+    const u8 *sbuf = (const u8*) ImageMemory_map(primaryPool, GraphicsImage_data(srcGi));
+    if (!sbuf && dstPool.pointer && dstPool.pointer != FREED)
         sbuf = (const u8*) ImageMemory_map(dstPool, GraphicsImage_data(srcGi));
 
     if (!dst || !sbuf)
@@ -566,13 +633,13 @@ static bool sourceSwDrawImage(const ImagePool *dstPool, const ImagePool *srcPool
     return true;
 }
 
-static bool sourceDrawImageInternal(Graphics *g, CompositorArena *arena, Image *target,
+private bool sourceDrawImageInternal(Graphics g, CompositorArena arena, Image *target,
                                     const Image *src, Rect bounds, CornerRadius radius,
                                     f32 opacity, f32 rotXRad, f32 rotYRad, f32 rotZRad,
                                     f32 perspective, f32 pivotX, f32 pivotY,
                                     const f32 h[9], Rect clip, CollageClip roundedClip, u32 fitMode)
 {
-    if (!g || !arena || !Image_isValid(target) || !Image_isValid(src))
+    if (!g.pointer || g.pointer == FREED || !arena.pointer || arena.pointer == FREED || !Image_isValid(target) || !Image_isValid(src))
         return false;
 
     if (bounds.width <= 0.0f || bounds.height <= 0.0f || opacity <= 0.0f)
@@ -716,7 +783,7 @@ static bool sourceDrawImageInternal(Graphics *g, CompositorArena *arena, Image *
     if (shaderId == 0u)
         return false;
 
-    const ImagePool *arenaPool = ImageArena_pool(arena);
+    ImagePool arenaPool = ImageArena_pool(arena);
     (discard) Graphics_attachPool(g, arenaPool);
 
     vpointer primAddr = ImageArena_alloc(arena, sizeof(ImagePrim), 32u);
@@ -744,7 +811,7 @@ static bool sourceDrawImageInternal(Graphics *g, CompositorArena *arena, Image *
     return Graphics_drawWithSource(g, shaderId, src, primAddr, 0u, 1u, uAddr, sizeof(ImagePassUniform));
 }
 
-bool Compositor_drawImageTransform(Graphics *g, CompositorArena *arena, Image *target,
+bool Compositor_drawImageTransform(Graphics g, CompositorArena arena, Image *target,
                                    const Image *src, Rect bounds, CornerRadius radius,
                                    f32 opacity, f32 rotXRad, f32 rotYRad, f32 rotZRad,
                                    f32 perspective, f32 pivotX, f32 pivotY,
@@ -755,7 +822,7 @@ bool Compositor_drawImageTransform(Graphics *g, CompositorArena *arena, Image *t
                                    perspective, pivotX, pivotY, nullptr, clip, CollageClip_0(), fitMode);
 }
 
-bool Compositor_drawImageMatrix(Graphics *g, CompositorArena *arena, Image *target,
+bool Compositor_drawImageMatrix(Graphics g, CompositorArena arena, Image *target,
                                 const Image *src, Rect bounds, CornerRadius radius,
                                 f32 opacity, const f32 h[9], Rect clip, u32 fitMode)
 {
@@ -764,7 +831,7 @@ bool Compositor_drawImageMatrix(Graphics *g, CompositorArena *arena, Image *targ
                                    0.0f, 0.0f, 0.0f, h, clip, CollageClip_0(), fitMode);
 }
 
-bool Compositor_drawImageClipped(Graphics *g, CompositorArena *arena, Image *target,
+bool Compositor_drawImageClipped(Graphics g, CompositorArena arena, Image *target,
                                  const Image *src, Rect bounds, CornerRadius radius,
                                  f32 opacity, const f32 h[9], Rect clip,
                                  CollageClip roundedClip, u32 fitMode)
@@ -774,7 +841,7 @@ bool Compositor_drawImageClipped(Graphics *g, CompositorArena *arena, Image *tar
                                    0.0f, 0.0f, 0.0f, h, clip, roundedClip, fitMode);
 }
 
-bool Compositor_drawImage(Graphics *g, CompositorArena *arena, Image *target,
+bool Compositor_drawImage(Graphics g, CompositorArena arena, Image *target,
                           const Image *src, Rect bounds, CornerRadius radius,
                           f32 opacity, f32 rotationRad, f32 pivotX, f32 pivotY,
                           Rect clip, u32 fitMode)

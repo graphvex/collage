@@ -29,54 +29,56 @@
  * ============================================================================
  */
 
-static MemoryArena *s_compositorArena = nullptr;
-static CompositorPool *s_compositorPool = nullptr;
-static CompositorArena *s_compositorAssetArena = nullptr;
-static CompositorArena *s_compositorFrameArena = nullptr;
+private MemoryArena *s_compositorArena = nullptr;
+private CompositorPool s_compositorPool = { 0u, nullptr };
+private CompositorArena s_compositorAssetArena = { 0u, nullptr };
+private CompositorArena s_compositorFrameArena = { 0u, nullptr };
 
 MemoryArena *Compositor_arena()
 {
-    if (s_compositorArena == nullptr)
+    if (!s_compositorArena)
         s_compositorArena = MemoryArena();
 
     return s_compositorArena;
 }
 
-CompositorPool *Compositor_pool()
+CompositorPool Compositor_pool()
 {
-    if (s_compositorPool == nullptr)
+    if (!s_compositorPool.pointer || s_compositorPool.pointer == FREED)
         s_compositorPool = ImagePool(COMPOSITOR_POOL_SLAB_BYTES);
 
     return s_compositorPool;
 }
 
-CompositorArena *Compositor_assetArena()
+CompositorArena Compositor_assetArena()
 {
-    if (s_compositorAssetArena == nullptr) {
-        CompositorPool *pool = Compositor_pool();
-        if (pool != nullptr)
+    if (!s_compositorAssetArena.pointer || s_compositorAssetArena.pointer == FREED) {
+        CompositorPool pool = Compositor_pool();
+        if (pool.pointer && pool.pointer != FREED)
             s_compositorAssetArena = ImageArena(pool, IMAGE_MEMORY_SHARED, 0u);
     }
+
     return s_compositorAssetArena;
 }
 
-CompositorArena *Compositor_frameArena()
+CompositorArena Compositor_frameArena()
 {
-    if (s_compositorFrameArena == nullptr) {
-        CompositorPool *pool = Compositor_pool();
-        if (pool != nullptr)
+    if (!s_compositorFrameArena.pointer || s_compositorFrameArena.pointer == FREED) {
+        CompositorPool pool = Compositor_pool();
+        if (pool.pointer && pool.pointer != FREED)
             s_compositorFrameArena = ImageArena(pool, IMAGE_MEMORY_SHARED, 0u);
     }
+
     return s_compositorFrameArena;
 }
 
-bool Compositor_bindGraphics(Graphics *g)
+bool Compositor_bindGraphics(Graphics g)
 {
-    if (g == nullptr)
+    if (!g.pointer || g.pointer == FREED)
         return false;
 
-    CompositorPool *pool = Compositor_pool();
-    if (pool == nullptr)
+    CompositorPool pool = Compositor_pool();
+    if (!pool.pointer || pool.pointer == FREED)
         return false;
 
     return Graphics_attachPool(g, pool);
@@ -84,19 +86,16 @@ bool Compositor_bindGraphics(Graphics *g)
 
 fn Compositor_arenaShutdown()
 {
-    if (s_compositorFrameArena != nullptr) {
-        ImageArena_destroy(s_compositorFrameArena);
-        s_compositorFrameArena = nullptr;
-    }
-    if (s_compositorAssetArena != nullptr) {
-        ImageArena_destroy(s_compositorAssetArena);
-        s_compositorAssetArena = nullptr;
-    }
-    if (s_compositorPool != nullptr) {
-        ImagePool_destroy(s_compositorPool);
-        s_compositorPool = nullptr;
-    }
-    if (s_compositorArena != nullptr) {
+    if (s_compositorFrameArena.pointer && s_compositorFrameArena.pointer != FREED)
+        ImageArena_destroy(&s_compositorFrameArena);
+
+    if (s_compositorAssetArena.pointer && s_compositorAssetArena.pointer != FREED)
+        ImageArena_destroy(&s_compositorAssetArena);
+
+    if (s_compositorPool.pointer && s_compositorPool.pointer != FREED)
+        ImagePool_destroy(&s_compositorPool);
+
+    if (s_compositorArena) {
         MemoryArena_destroy(s_compositorArena);
         s_compositorArena = nullptr;
     }

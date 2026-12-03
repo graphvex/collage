@@ -17,7 +17,7 @@
  * u32 width             - logical frame width in pixels
  * u32 height            - logical frame height in pixels
  */
-struct AnimatedImage {
+struct AnimatedImageData {
     GraphicsImage *frames;
     u32 *delaysMs;
     u32 frameCount;

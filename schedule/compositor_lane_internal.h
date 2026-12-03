@@ -8,7 +8,7 @@
  *
  * vthread worker - owned VTHREAD_ROLE_COLLAGE CPU+GPU lane
  */
-struct CompositorLane {
+struct CompositorLaneData {
     vthread worker;
 };
 

@@ -16,10 +16,10 @@ typedef ImagePool  CompositorPool;
 typedef ImageArena CompositorArena;
 
 MemoryArena *Compositor_arena();
-CompositorPool *Compositor_pool();
-CompositorArena *Compositor_assetArena();
-CompositorArena *Compositor_frameArena();
-bool Compositor_bindGraphics(Graphics *g);
+CompositorPool Compositor_pool();
+CompositorArena Compositor_assetArena();
+CompositorArena Compositor_frameArena();
+bool Compositor_bindGraphics(Graphics g);
 fn Compositor_arenaShutdown();
 
 #endif

@@ -173,63 +173,63 @@ typedef struct CollageRectPassUniform {
     u32 rectCount;
 } CollageRectPassUniform;
 
-typedef struct RectBatch RectBatch;
+CLASS(RectBatch);
 
 /**
  * Allocates a RectBatch with the requested initial primitive capacity.
  * @param initialCapacity initial number of RectPrim slots (0 uses default)
- * @return newly allocated RectBatch or nullptr
+ * @return newly allocated RectBatch or empty handle
  */
-RectBatch *RectBatch_1(u32 initialCapacity);
+RectBatch RectBatch_1(u32 initialCapacity);
 #define RectBatch(...) CONSTRUCTOR_DISPATCH(RectBatch, __VA_ARGS__)
 fn RectBatch_destroy(RectBatch *batch);
-fn RectBatch_reset(RectBatch *batch);
-fn RectBatch_setClip(RectBatch *batch, CollageClip clip);
-fn RectBatch_clearClip(RectBatch *batch);
-u32 RectBatch_count(const RectBatch *batch);
+fn RectBatch_reset(RectBatch batch);
+fn RectBatch_setClip(RectBatch batch, CollageClip clip);
+fn RectBatch_clearClip(RectBatch batch);
+u32 RectBatch_count(RectBatch batch);
 
-bool RectBatch_push(RectBatch *batch, RectPrim prim);
-bool RectBatch_pushRect(RectBatch *batch, Rect bounds, CornerRadius radius,
+bool RectBatch_push(RectBatch batch, RectPrim prim);
+bool RectBatch_pushRect(RectBatch batch, Rect bounds, CornerRadius radius,
                         u32 fillRGBA, u32 borderRGBA, f32 borderWidth, Rect clip);
-bool RectBatch_pushRectRotated(RectBatch *batch, Rect bounds, CornerRadius radius,
+bool RectBatch_pushRectRotated(RectBatch batch, Rect bounds, CornerRadius radius,
                                u32 fillRGBA, u32 borderRGBA, f32 borderWidth,
                                f32 rotationRad, f32 pivotX, f32 pivotY, Rect clip);
-bool RectBatch_pushRectBorderEdges(RectBatch *batch, Rect bounds, CornerRadius radius,
+bool RectBatch_pushRectBorderEdges(RectBatch batch, Rect bounds, CornerRadius radius,
                                    u32 fillRGBA, u32 borderRGBA,
                                    f32 borderTop, f32 borderRight,
                                    f32 borderBottom, f32 borderLeft,
                                    f32 rotationRad, f32 pivotX, f32 pivotY, Rect clip);
-bool RectBatch_pushRectTransform(RectBatch *batch, Rect bounds, CornerRadius radius,
+bool RectBatch_pushRectTransform(RectBatch batch, Rect bounds, CornerRadius radius,
                                  u32 fillRGBA, u32 borderRGBA,
                                  f32 borderTop, f32 borderRight,
                                  f32 borderBottom, f32 borderLeft,
                                  f32 rotXRad, f32 rotYRad, f32 rotZRad,
                                  f32 perspective, f32 pivotX, f32 pivotY, Rect clip);
-bool RectBatch_pushRectMatrix(RectBatch *batch, Rect bounds, CornerRadius radius,
+bool RectBatch_pushRectMatrix(RectBatch batch, Rect bounds, CornerRadius radius,
                               u32 fillRGBA, const Gradient *grad, u32 borderRGBA,
                               f32 borderTop, f32 borderRight,
                               f32 borderBottom, f32 borderLeft,
                               const f32 h[9], Rect clip);
-bool RectBatch_pushShadow(RectBatch *batch, Rect bounds, CornerRadius radius,
+bool RectBatch_pushShadow(RectBatch batch, Rect bounds, CornerRadius radius,
                           u32 shadowRGBA, f32 blurRadius, Rect clip);
-bool RectBatch_pushShadowRotated(RectBatch *batch, Rect bounds, CornerRadius radius,
+bool RectBatch_pushShadowRotated(RectBatch batch, Rect bounds, CornerRadius radius,
                                  u32 shadowRGBA, f32 blurRadius,
                                  f32 rotationRad, f32 pivotX, f32 pivotY, Rect clip);
-bool RectBatch_pushShadowTransform(RectBatch *batch, Rect bounds, CornerRadius radius,
+bool RectBatch_pushShadowTransform(RectBatch batch, Rect bounds, CornerRadius radius,
                                    u32 shadowRGBA, f32 blurRadius,
                                    f32 rotXRad, f32 rotYRad, f32 rotZRad,
                                    f32 perspective, f32 pivotX, f32 pivotY, Rect clip);
-bool RectBatch_pushShadowMatrix(RectBatch *batch, Rect bounds, CornerRadius radius,
+bool RectBatch_pushShadowMatrix(RectBatch batch, Rect bounds, CornerRadius radius,
                                 u32 shadowRGBA, f32 blurRadius,
                                 const f32 h[9], Rect clip);
-bool RectBatch_pushCircle(RectBatch *batch, f32 cx, f32 cy, f32 radius,
+bool RectBatch_pushCircle(RectBatch batch, f32 cx, f32 cy, f32 radius,
                           u32 fillRGBA, u32 borderRGBA, f32 borderWidth, Rect clip);
 
 /**
  * Executes all queued painter-order rects in one forward GPU pass into target
  * (Metal compute via collage_rect.metal or linear-light software-uma fallback).
  */
-bool RectBatch_render(const RectBatch *batch, Graphics *g, CompositorArena *arena,
+bool RectBatch_render(RectBatch batch, Graphics g, CompositorArena arena,
                       Image *target);
 
 #endif

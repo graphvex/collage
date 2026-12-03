@@ -198,16 +198,20 @@ static fn CompositeSurface_setSchedulerField(CompositeSurface *self, CompositeSc
 }
 
 ;;GETTER
-RectBatch *CompositeSurface_rectBatch(const CompositeSurface *self)
+RectBatch CompositeSurface_rectBatch(const CompositeSurface *self)
 {
-    if (!self)
-        return nullptr;
+    if (!self) {
+        RectBatch empty;
+        empty.id = 0u;
+        empty.pointer = nullptr;
+        return empty;
+    }
 
     return (*self).rectBatch;
 }
 
 ;;SETTER
-static fn CompositeSurface_setRectBatchField(CompositeSurface *self, RectBatch *b)
+private fn CompositeSurface_setRectBatchField(CompositeSurface *self, RectBatch b)
 {
     if (!self)
         return;
@@ -216,16 +220,20 @@ static fn CompositeSurface_setRectBatchField(CompositeSurface *self, RectBatch *
 }
 
 ;;GETTER
-TextBatch *CompositeSurface_textBatch(const CompositeSurface *self)
+TextBatch CompositeSurface_textBatch(const CompositeSurface *self)
 {
-    if (!self)
-        return nullptr;
+    if (!self) {
+        TextBatch empty;
+        empty.id = 0u;
+        empty.pointer = nullptr;
+        return empty;
+    }
 
     return (*self).textBatch;
 }
 
 ;;SETTER
-static fn CompositeSurface_setTextBatchField(CompositeSurface *self, TextBatch *b)
+private fn CompositeSurface_setTextBatchField(CompositeSurface *self, TextBatch b)
 {
     if (!self)
         return;
@@ -234,16 +242,20 @@ static fn CompositeSurface_setTextBatchField(CompositeSurface *self, TextBatch *
 }
 
 ;;GETTER
-CompositorArena *CompositeSurface_assetArena(const CompositeSurface *self)
+CompositorArena CompositeSurface_assetArena(const CompositeSurface *self)
 {
-    if (!self)
-        return nullptr;
+    if (!self) {
+        CompositorArena empty;
+        empty.id = 0u;
+        empty.pointer = nullptr;
+        return empty;
+    }
 
     return (*self).assetArena;
 }
 
 ;;SETTER
-static fn CompositeSurface_setAssetArenaField(CompositeSurface *self, CompositorArena *arena)
+private fn CompositeSurface_setAssetArenaField(CompositeSurface *self, CompositorArena arena)
 {
     if (!self)
         return;
@@ -252,16 +264,20 @@ static fn CompositeSurface_setAssetArenaField(CompositeSurface *self, Compositor
 }
 
 ;;GETTER
-CompositorArena *CompositeSurface_frameArena(const CompositeSurface *self)
+CompositorArena CompositeSurface_frameArena(const CompositeSurface *self)
 {
-    if (!self)
-        return nullptr;
+    if (!self) {
+        CompositorArena empty;
+        empty.id = 0u;
+        empty.pointer = nullptr;
+        return empty;
+    }
 
     return (*self).frameArena;
 }
 
 ;;SETTER
-static fn CompositeSurface_setFrameArenaField(CompositeSurface *self, CompositorArena *arena)
+private fn CompositeSurface_setFrameArenaField(CompositeSurface *self, CompositorArena arena)
 {
     if (!self)
         return;
@@ -273,7 +289,7 @@ static fn CompositeSurface_setFrameArenaField(CompositeSurface *self, Compositor
  * Initializes a CompositeSurface in place for embedding at offset 0 inside Frame.
  * @param self          target CompositeSurface storage
  * @param g             borrowed Graphics context
- * @param assetArena    borrowed persistent GPU asset arena (nullptr uses Compositor_assetArena)
+ * @param assetArena    borrowed persistent GPU asset arena (empty uses Compositor_assetArena)
  * @param nativeSurface optional opaque OS surface (may be nullptr until Surface_attach)
  * @param width         initial viewport width in pixels
  * @param height        initial viewport height in pixels
@@ -281,30 +297,36 @@ static fn CompositeSurface_setFrameArenaField(CompositeSurface *self, Compositor
  * @param backingScale  initial backing scale factor
  * @return true on success, false on allocation or argument failure
  */
-bool CompositeSurface_initInPlace(CompositeSurface *self, Graphics *g,
-                                  CompositorArena *assetArena, any nativeSurface,
+bool CompositeSurface_initInPlace(CompositeSurface *self, Graphics g,
+                                  CompositorArena assetArena, any nativeSurface,
                                   u32 width, u32 height, PixelFormat format,
                                   f32 backingScale)
 {
-    if (!self || !g)
+    if (!self || !g.pointer || g.pointer == FREED)
         return false;
 
     memset(self, 0, sizeof(CompositeSurface));
     if (!Surface_initInPlace(CompositeSurface_surface(self), g, nativeSurface, width, height, format))
         return false;
 
-    CompositorArena *effAsset = assetArena ? assetArena : Compositor_assetArena();
-    if (effAsset)
+    CompositorArena effAsset = (assetArena.pointer && assetArena.pointer != FREED)
+        ? assetArena
+        : Compositor_assetArena();
+    if (effAsset.pointer && effAsset.pointer != FREED)
         (discard) Graphics_attachPool(g, ImageArena_pool(effAsset));
 
-    RectBatch *rb = RectBatch(COMPOSITE_SURFACE_INIT_RECTS);
-    TextBatch *tb = TextBatch(COMPOSITE_SURFACE_INIT_GLYPHS);
-    if (!rb || !tb) {
-        TextBatch_destroy(tb);
-        RectBatch_destroy(rb);
+    RectBatch rb = RectBatch(COMPOSITE_SURFACE_INIT_RECTS);
+    TextBatch tb = TextBatch(COMPOSITE_SURFACE_INIT_GLYPHS);
+    if (!rb.pointer || rb.pointer == FREED || !tb.pointer || tb.pointer == FREED) {
+        TextBatch_destroy(&tb);
+        RectBatch_destroy(&rb);
         Surface_deinit(CompositeSurface_surface(self));
         return false;
     }
+
+    CompositorArena emptyArena;
+    emptyArena.id = 0u;
+    emptyArena.pointer = nullptr;
 
     f32 scale = backingScale > 0.0f ? backingScale : 1.0f;
     CompositeSurface_setCompositorField(self, Compositor(scale));
@@ -313,7 +335,7 @@ bool CompositeSurface_initInPlace(CompositeSurface *self, Graphics *g,
     CompositeSurface_setRectBatchField(self, rb);
     CompositeSurface_setTextBatchField(self, tb);
     CompositeSurface_setAssetArenaField(self, effAsset);
-    CompositeSurface_setFrameArenaField(self, nullptr);
+    CompositeSurface_setFrameArenaField(self, emptyArena);
     return true;
 }
 
@@ -327,12 +349,25 @@ fn CompositeSurface_deinit(CompositeSurface *self)
     if (!self)
         return;
 
-    TextBatch_destroy(CompositeSurface_textBatch(self));
-    RectBatch_destroy(CompositeSurface_rectBatch(self));
-    CompositeSurface_setTextBatchField(self, nullptr);
-    CompositeSurface_setRectBatchField(self, nullptr);
-    CompositeSurface_setAssetArenaField(self, nullptr);
-    CompositeSurface_setFrameArenaField(self, nullptr);
+    TextBatch tb = CompositeSurface_textBatch(self);
+    RectBatch rb = CompositeSurface_rectBatch(self);
+    TextBatch_destroy(&tb);
+    RectBatch_destroy(&rb);
+
+    TextBatch emptyTb;
+    emptyTb.id = 0u;
+    emptyTb.pointer = nullptr;
+    RectBatch emptyRb;
+    emptyRb.id = 0u;
+    emptyRb.pointer = nullptr;
+    CompositorArena emptyArena;
+    emptyArena.id = 0u;
+    emptyArena.pointer = nullptr;
+
+    CompositeSurface_setTextBatchField(self, emptyTb);
+    CompositeSurface_setRectBatchField(self, emptyRb);
+    CompositeSurface_setAssetArenaField(self, emptyArena);
+    CompositeSurface_setFrameArenaField(self, emptyArena);
     Surface_deinit(CompositeSurface_surface(self));
 }
 
@@ -400,17 +435,17 @@ fn CompositeSurface_markComposed(CompositeSurface *self)
  * @param clearRGBA  packed RGBA8 background clear color
  * @return true on success, false on invalid handles or clear failure
  */
-bool CompositeSurface_beginFrame(CompositeSurface *self, CompositorArena *frameArena,
+bool CompositeSurface_beginFrame(CompositeSurface *self, CompositorArena frameArena,
                                  u32 viewportW, u32 viewportH,
                                  u32 backingW, u32 backingH,
                                  u32 clearRGBA)
 {
-    if (!self || !frameArena || viewportW == 0u || viewportH == 0u)
+    if (!self || !frameArena.pointer || frameArena.pointer == FREED || viewportW == 0u || viewportH == 0u)
         return false;
 
     Surface *surf = CompositeSurface_surface(self);
-    Graphics *g = Surface_graphics(surf);
-    if (g)
+    Graphics g = Surface_graphics(surf);
+    if (g.pointer && g.pointer != FREED)
         (discard) Graphics_attachPool(g, ImageArena_pool(frameArena));
 
     if (!Surface_resize(surf, viewportW, viewportH, backingW, backingH))
@@ -431,15 +466,15 @@ bool CompositeSurface_beginFrame(CompositeSurface *self, CompositorArena *frameA
  * @param outBoard   receives the allocated GraphicsImage target
  * @return true on success, false on allocation or clear failure
  */
-bool CompositeSurface_beginOffscreen(CompositeSurface *self, CompositorArena *frameArena,
+bool CompositeSurface_beginOffscreen(CompositeSurface *self, CompositorArena frameArena,
                                      u32 width, u32 height,
                                      u32 clearRGBA, GraphicsImage *outBoard)
 {
-    if (!self || !frameArena || !outBoard || width == 0u || height == 0u)
+    if (!self || !frameArena.pointer || frameArena.pointer == FREED || !outBoard || width == 0u || height == 0u)
         return false;
 
-    Graphics *g = Surface_graphics(CompositeSurface_surface(self));
-    if (!g)
+    Graphics g = Surface_graphics(CompositeSurface_surface(self));
+    if (!g.pointer || g.pointer == FREED)
         return false;
 
     (discard) Graphics_attachPool(g, ImageArena_pool(frameArena));

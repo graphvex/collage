@@ -6,94 +6,11 @@
  */
 
 #include "vex.h"
-#include "text/text.h"
+#include "text/text_internal.h"
 #include "nio/compositor_memory.h"
 
 #include <math.h>
 #include <string.h>
-
-#define TEXT_DEFAULT_CAP       64u
-#define TEXT_ATLAS_PAGE_SIZE   512u
-#define TEXT_ATLAS_SHELF_PAD   2u
-#define TEXT_GLYPH_CACHE_CAP   512u
-#define TEXT_GLYPH_SCRATCH_MAX 256u
-#define TEXT_SHAPE_MAX_RUN     256u
-
-/**
- * One 512x512 R8_UNORM shelf page in a TextAtlas chunked-list chain.
- *
- * GraphicsImage image          - 512x512 R8_UNORM backing image in ImageArena
- * u8 *pixels                   - mapped CPU pointer into image storage
- * u32 penX                     - current shelf horizontal cursor
- * u32 penY                     - current shelf vertical cursor
- * u32 rowH                     - tallest glyph in current shelf row
- * u32 pageIndex                - 0-based index in the page chain
- * struct TextAtlasPage *next   - next chained 512x512 page (or nullptr)
- */
-struct TextAtlasPage {
-    GraphicsImage image;
-    u8 *pixels;
-    u32 penX;
-    u32 penY;
-    u32 rowH;
-    u32 pageIndex;
-    struct TextAtlasPage *next;
-};
-
-/**
- * Open-addressed cache entry mapping a CoreText glyphId to its packed
- * GlyphMetrics (including chained pageIndex).
- *
- * u32 glyphId          - font-specific glyph ID
- * bool occupied        - true when slot holds a cached glyph
- * GlyphMetrics metrics - packed UV + bearing + advance + pageIndex
- */
-struct TextGlyphCacheEntry {
-    u32 glyphId;
-    bool occupied;
-    GlyphMetrics metrics;
-};
-
-/**
- * Opaque TextAtlas backing state.
- * Graphics *graphics                      - borrowed Graphics context for chaining pages
- * ImageArena *arena                       - borrowed ImageArena for chaining 512x512 pages
- * any platformFont                        - retained CoreText CTFontRef (nullptr if unavailable)
- * struct TextAtlasPage *firstPage         - head of chained 512x512 R8 page list
- * struct TextAtlasPage *lastPage          - tail of chained 512x512 R8 page list
- * u32 pageCount                           - number of chained 512x512 pages
- * GlyphMetrics glyphs[95]                 - printable ASCII metrics table (32..126)
- * struct TextGlyphCacheEntry cache[512]   - CoreText glyphId cache across chained pages
- * f32 ascent                              - font ascent in pixels
- * f32 descent                             - font descent in pixels
- * f32 lineHeight                          - font line height in pixels
- */
-struct TextAtlas {
-    Graphics *graphics;
-    CompositorArena *arena;
-    any platformFont;
-    struct TextAtlasPage *firstPage;
-    struct TextAtlasPage *lastPage;
-    u32 pageCount;
-    GlyphMetrics glyphs[95];
-    struct TextGlyphCacheEntry cache[TEXT_GLYPH_CACHE_CAP];
-    f32 ascent;
-    f32 descent;
-    f32 lineHeight;
-};
-
-/**
- * Opaque TextBatch backing storage.
- * GlyphPrim *items - arena-allocated glyph primitive array
- * u32 count - active glyph count
- * u32 capacity - allocated glyph slots
- */
-struct TextBatch {
-    GlyphPrim *items;
-    u32 count;
-    u32 capacity;
-    CollageClip activeClip;
-};
 
 ;;DEFINITION
 /**
@@ -118,108 +35,224 @@ struct TextBatch {
 /** ---------------------------------------------------------------- Internal accessors */
 
 ;;GETTER
-static Graphics *TextAtlas_graphicsField(const TextAtlas *a)
+private Graphics TextAtlas_graphicsField(TextAtlas a)
 {
-    return a ? (*a).graphics : nullptr;
+    TextAtlasData *x = a.pointer;
+
+    if (!x || x == FREED) {
+        Graphics empty;
+        empty.id = 0u;
+        empty.pointer = nullptr;
+        return empty;
+    }
+
+    return (*x).graphics;
 }
+
 ;;SETTER
-static fn TextAtlas_setGraphicsField(TextAtlas *a, Graphics *g)
+private fn TextAtlas_setGraphicsField(TextAtlas a, Graphics g)
 {
-    if (a)
-        (*a).graphics = g;
-}
-;;GETTER
-static CompositorArena *TextAtlas_arenaField(const TextAtlas *a)
-{
-    return a ? (*a).arena : nullptr;
-}
-;;SETTER
-static fn TextAtlas_setArenaField(TextAtlas *a, CompositorArena *arena)
-{
-    if (a)
-        (*a).arena = arena;
-}
-;;GETTER
-static any TextAtlas_platformFontField(const TextAtlas *a)
-{
-    return a ? (*a).platformFont : nullptr;
-}
-;;SETTER
-static fn TextAtlas_setPlatformFontField(TextAtlas *a, any f)
-{
-    if (a)
-        (*a).platformFont = f;
-}
-;;GETTER
-static struct TextAtlasPage *TextAtlas_firstPageField(const TextAtlas *a)
-{
-    return a ? (*a).firstPage : nullptr;
-}
-;;SETTER
-static fn TextAtlas_setFirstPageField(TextAtlas *a, struct TextAtlasPage *p)
-{
-    if (a)
-        (*a).firstPage = p;
-}
-;;GETTER
-static struct TextAtlasPage *TextAtlas_lastPageField(const TextAtlas *a)
-{
-    return a ? (*a).lastPage : nullptr;
-}
-;;SETTER
-static fn TextAtlas_setLastPageField(TextAtlas *a, struct TextAtlasPage *p)
-{
-    if (a)
-        (*a).lastPage = p;
-}
-;;GETTER
-static u32 TextAtlas_pageCountField(const TextAtlas *a)
-{
-    return a ? (*a).pageCount : 0u;
-}
-;;SETTER
-static fn TextAtlas_setPageCountField(TextAtlas *a, u32 n)
-{
-    if (a)
-        (*a).pageCount = n;
-}
-;;GETTER
-static GlyphMetrics *TextAtlas_glyphsMut(TextAtlas *a)
-{
-    return a ? (*a).glyphs : nullptr;
-}
-;;GETTER
-static GlyphMetrics TextAtlas_glyphAt(const TextAtlas *a, u32 idx) {
-    GlyphMetrics z = { 0 };
-    return (a && idx < 95u) ? (*a).glyphs[idx] : z;
-}
-;;GETTER
-static struct TextGlyphCacheEntry *TextAtlas_cacheMut(TextAtlas *a)
-{
-    return a ? (*a).cache : nullptr;
-}
-;;GETTER
-static f32 TextAtlas_ascentField(const TextAtlas *a)
-{
-    return a ? (*a).ascent : 0.0f;
-}
-;;GETTER
-static f32 TextAtlas_descentField(const TextAtlas *a)
-{
-    return a ? (*a).descent : 0.0f;
-}
-;;GETTER
-static f32 TextAtlas_lineHeightField(const TextAtlas *a)
-{
-    return a ? (*a).lineHeight : 0.0f;
-}
-;;SETTER
-static fn TextAtlas_setMetricsFields(TextAtlas *a, f32 asc, f32 desc, f32 lh) {
-    if (!a)
+    TextAtlasData *x = a.pointer;
+
+    if (!x || x == FREED)
         return;
-    (*a).ascent = asc;
-    (*a).descent = desc;
-    (*a).lineHeight = lh;
+
+    (*x).graphics = g;
+}
+
+;;GETTER
+private CompositorArena TextAtlas_arenaField(TextAtlas a)
+{
+    TextAtlasData *x = a.pointer;
+
+    if (!x || x == FREED) {
+        CompositorArena empty;
+        empty.id = 0u;
+        empty.pointer = nullptr;
+        return empty;
+    }
+
+    return (*x).arena;
+}
+
+;;SETTER
+private fn TextAtlas_setArenaField(TextAtlas a, CompositorArena arena)
+{
+    TextAtlasData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).arena = arena;
+}
+
+;;GETTER
+private any TextAtlas_platformFontField(TextAtlas a)
+{
+    TextAtlasData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return nullptr;
+
+    return (*x).platformFont;
+}
+
+;;SETTER
+private fn TextAtlas_setPlatformFontField(TextAtlas a, any f)
+{
+    TextAtlasData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).platformFont = f;
+}
+
+;;GETTER
+private struct TextAtlasPage *TextAtlas_firstPageField(TextAtlas a)
+{
+    TextAtlasData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return nullptr;
+
+    return (*x).firstPage;
+}
+
+;;SETTER
+private fn TextAtlas_setFirstPageField(TextAtlas a, struct TextAtlasPage *p)
+{
+    TextAtlasData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).firstPage = p;
+}
+
+;;GETTER
+private struct TextAtlasPage *TextAtlas_lastPageField(TextAtlas a)
+{
+    TextAtlasData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return nullptr;
+
+    return (*x).lastPage;
+}
+
+;;SETTER
+private fn TextAtlas_setLastPageField(TextAtlas a, struct TextAtlasPage *p)
+{
+    TextAtlasData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).lastPage = p;
+}
+
+;;GETTER
+private u32 TextAtlas_pageCountField(TextAtlas a)
+{
+    TextAtlasData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return 0u;
+
+    return (*x).pageCount;
+}
+
+;;SETTER
+private fn TextAtlas_setPageCountField(TextAtlas a, u32 n)
+{
+    TextAtlasData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).pageCount = n;
+}
+
+;;GETTER
+private GlyphMetrics *TextAtlas_glyphsMut(TextAtlas a)
+{
+    TextAtlasData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return nullptr;
+
+    return (*x).glyphs;
+}
+
+;;GETTER
+private GlyphMetrics TextAtlas_glyphAt(TextAtlas a, u32 idx)
+{
+    GlyphMetrics z;
+    memset(&z, 0, sizeof(GlyphMetrics));
+    TextAtlasData *x = a.pointer;
+
+    if (!x || x == FREED || idx >= 95u)
+        return z;
+
+    return (*x).glyphs[idx];
+}
+
+;;GETTER
+private struct TextGlyphCacheEntry *TextAtlas_cacheMut(TextAtlas a)
+{
+    TextAtlasData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return nullptr;
+
+    return (*x).cache;
+}
+
+;;GETTER
+private f32 TextAtlas_ascentField(TextAtlas a)
+{
+    TextAtlasData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return 0.0f;
+
+    return (*x).ascent;
+}
+
+;;GETTER
+private f32 TextAtlas_descentField(TextAtlas a)
+{
+    TextAtlasData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return 0.0f;
+
+    return (*x).descent;
+}
+
+;;GETTER
+private f32 TextAtlas_lineHeightField(TextAtlas a)
+{
+    TextAtlasData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return 0.0f;
+
+    return (*x).lineHeight;
+}
+
+;;SETTER
+private fn TextAtlas_setMetricsFields(TextAtlas a, f32 asc, f32 desc, f32 lh)
+{
+    TextAtlasData *x = a.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).ascent = asc;
+    (*x).descent = desc;
+    (*x).lineHeight = lh;
 }
 
 ;;GETTER
@@ -285,63 +318,101 @@ static fn TextAtlasPage_initFields(struct TextAtlasPage *p, GraphicsImage img, u
 }
 
 ;;GETTER
-static GlyphPrim *TextBatch_itemsField(const TextBatch *b)
+private GlyphPrim *TextBatch_itemsField(TextBatch b)
 {
-    return b ? (*b).items : nullptr;
-}
-;;SETTER
-static fn TextBatch_setItemsField(TextBatch *b, GlyphPrim *p)
-{
-    if (b)
-        (*b).items = p;
-}
-;;GETTER
-static u32 TextBatch_countField(const TextBatch *b)
-{
-    return b ? (*b).count : 0u;
-}
-;;SETTER
-static fn TextBatch_setCountField(TextBatch *b, u32 n)
-{
-    if (b)
-        (*b).count = n;
-}
-;;GETTER
-static u32 TextBatch_capField(const TextBatch *b)
-{
-    return b ? (*b).capacity : 0u;
-}
-;;SETTER
-static fn TextBatch_setCapField(TextBatch *b, u32 n)
-{
-    if (b)
-        (*b).capacity = n;
-}
-;;GETTER
-static CollageClip TextBatch_clipField(const TextBatch *b)
-{
-    if (!b)
-        return CollageClip_0();
+    TextBatchData *x = b.pointer;
 
-    return (*b).activeClip;
+    if (!x || x == FREED)
+        return nullptr;
+
+    return (*x).items;
 }
+
 ;;SETTER
-static fn TextBatch_setClipField(TextBatch *b, CollageClip clip)
+private fn TextBatch_setItemsField(TextBatch b, GlyphPrim *p)
 {
-    if (!b)
+    TextBatchData *x = b.pointer;
+
+    if (!x || x == FREED)
         return;
 
-    (*b).activeClip = clip;
+    (*x).items = p;
+}
+
+;;GETTER
+private u32 TextBatch_countField(TextBatch b)
+{
+    TextBatchData *x = b.pointer;
+
+    if (!x || x == FREED)
+        return 0u;
+
+    return (*x).count;
+}
+
+;;SETTER
+private fn TextBatch_setCountField(TextBatch b, u32 n)
+{
+    TextBatchData *x = b.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).count = n;
+}
+
+;;GETTER
+private u32 TextBatch_capField(TextBatch b)
+{
+    TextBatchData *x = b.pointer;
+
+    if (!x || x == FREED)
+        return 0u;
+
+    return (*x).capacity;
+}
+
+;;SETTER
+private fn TextBatch_setCapField(TextBatch b, u32 n)
+{
+    TextBatchData *x = b.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).capacity = n;
+}
+
+;;GETTER
+private CollageClip TextBatch_clipField(TextBatch b)
+{
+    TextBatchData *x = b.pointer;
+
+    if (!x || x == FREED)
+        return CollageClip_0();
+
+    return (*x).activeClip;
+}
+
+;;SETTER
+private fn TextBatch_setClipField(TextBatch b, CollageClip clip)
+{
+    TextBatchData *x = b.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).activeClip = clip;
 }
 
 /** ---------------------------------------------------------------- Chained 512x512 Shelf Pages */
 
-static struct TextAtlasPage *textAtlasAppendPage(TextAtlas *atlas) {
-    if (!atlas)
+private struct TextAtlasPage *textAtlasAppendPage(TextAtlas atlas) {
+    if (!atlas.pointer || atlas.pointer == FREED)
         return nullptr;
-    Graphics *g = TextAtlas_graphicsField(atlas);
-    CompositorArena *arena = TextAtlas_arenaField(atlas);
-    if (!g || !arena)
+    Graphics g = TextAtlas_graphicsField(atlas);
+    CompositorArena arena = TextAtlas_arenaField(atlas);
+    if (!g.pointer || g.pointer == FREED || !arena.pointer || arena.pointer == FREED)
         return nullptr;
 
     (discard) Graphics_attachPool(g, ImageArena_pool(arena));
@@ -371,9 +442,9 @@ static struct TextAtlasPage *textAtlasAppendPage(TextAtlas *atlas) {
     return page;
 }
 
-static bool textAtlasPackBitmap(TextAtlas *atlas, const u8 *bitmap, u32 gw, u32 gh,
+private bool textAtlasPackBitmap(TextAtlas atlas, const u8 *bitmap, u32 gw, u32 gh,
                                 u32 *outX, u32 *outY, u32 *outPageIndex) {
-    if (!atlas || !bitmap || gw == 0u || gh == 0u ||
+    if (!atlas.pointer || atlas.pointer == FREED || !bitmap || gw == 0u || gh == 0u ||
         gw + TEXT_ATLAS_SHELF_PAD * 2u > TEXT_ATLAS_PAGE_SIZE ||
         gh + TEXT_ATLAS_SHELF_PAD * 2u > TEXT_ATLAS_PAGE_SIZE) {
         return false;
@@ -426,8 +497,8 @@ static bool textAtlasPackBitmap(TextAtlas *atlas, const u8 *bitmap, u32 gw, u32 
     return true;
 }
 
-static bool textAtlasResolveGlyphId(TextAtlas *atlas, u32 glyphId, GlyphMetrics *outMetrics) {
-    if (!atlas || !outMetrics)
+private bool textAtlasResolveGlyphId(TextAtlas atlas, u32 glyphId, GlyphMetrics *outMetrics) {
+    if (!atlas.pointer || atlas.pointer == FREED || !outMetrics)
         return false;
     struct TextGlyphCacheEntry *cache = TextAtlas_cacheMut(atlas);
     u32 slot = (glyphId * 2654435761u) & (TEXT_GLYPH_CACHE_CAP - 1u);
@@ -480,15 +551,22 @@ static bool textAtlasResolveGlyphId(TextAtlas *atlas, u32 glyphId, GlyphMetrics 
 /** ---------------------------------------------------------------- TextAtlas */
 
 ;;CONSTRUCTOR
-TextAtlas *TextAtlas_5(Graphics *g, CompositorArena *arena,
-                       string family, f32 pixelHeight, bool bold) {
-    if (!g || !arena)
-        return nullptr;
+TextAtlas TextAtlas_5(Graphics g, CompositorArena arena,
+                      string family, f32 pixelHeight, bool bold) {
+    TextAtlas empty;
+    empty.id = 0u;
+    empty.pointer = nullptr;
 
-    TextAtlas *atlas = (TextAtlas*) MemoryArena_alloc(Compositor_arena(), 0, sizeof(TextAtlas));
-    if (!atlas)
-        return nullptr;
-    memset(atlas, 0, sizeof(TextAtlas));
+    if (!g.pointer || g.pointer == FREED || !arena.pointer || arena.pointer == FREED)
+        return empty;
+
+    TextAtlasData *data = (TextAtlasData*) MemoryArena_alloc(Compositor_arena(), TYPE_BYTE_ARRAY, sizeof(TextAtlasData));
+    if (!data)
+        return empty;
+    memset(data, 0, sizeof(TextAtlasData));
+    TextAtlas atlas;
+    atlas.id = TYPE_BYTE_ARRAY;
+    atlas.pointer = data;
     TextAtlas_setGraphicsField(atlas, g);
     TextAtlas_setArenaField(atlas, arena);
 
@@ -500,8 +578,8 @@ TextAtlas *TextAtlas_5(Graphics *g, CompositorArena *arena,
 
     if (fontHandle != nullptr) {
         if (!Compositor_textFillAsciiAdvances(fontHandle, TextAtlas_glyphsMut(atlas))) {
-            TextAtlas_destroy(atlas);
-            return nullptr;
+            TextAtlas_destroy(&atlas);
+            return empty;
         }
         TextAtlas_setMetricsFields(atlas, asc, desc, lh);
         return atlas;
@@ -509,8 +587,8 @@ TextAtlas *TextAtlas_5(Graphics *g, CompositorArena *arena,
 
     struct TextAtlasPage *page0 = textAtlasAppendPage(atlas);
     if (!page0) {
-        TextAtlas_destroy(atlas);
-        return nullptr;
+        TextAtlas_destroy(&atlas);
+        return empty;
     }
 
     bool ok = Compositor_textRasterizeAscii(
@@ -520,8 +598,8 @@ TextAtlas *TextAtlas_5(Graphics *g, CompositorArena *arena,
         GraphicsImage_strideBytes(TextAtlasPage_imageField(page0)),
         TextAtlas_glyphsMut(atlas), &asc, &desc, &lh);
     if (!ok) {
-        TextAtlas_destroy(atlas);
-        return nullptr;
+        TextAtlas_destroy(&atlas);
+        return empty;
     }
 
     u32 maxBottom = TEXT_ATLAS_SHELF_PAD;
@@ -542,23 +620,26 @@ TextAtlas *TextAtlas_5(Graphics *g, CompositorArena *arena,
 fn TextAtlas_destroy(TextAtlas *atlas) {
     if (!atlas)
         return;
-    any fontHandle = TextAtlas_platformFontField(atlas);
+    TextAtlas handle = *atlas;
+    if (!handle.pointer || handle.pointer == FREED)
+        return;
+    any fontHandle = TextAtlas_platformFontField(handle);
     if (fontHandle)
         Compositor_textFontDestroy(fontHandle);
-    CompositorArena *arena = TextAtlas_arenaField(atlas);
-    struct TextAtlasPage *cur = TextAtlas_firstPageField(atlas);
+    CompositorArena arena = TextAtlas_arenaField(handle);
+    struct TextAtlasPage *cur = TextAtlas_firstPageField(handle);
     while (cur) {
         struct TextAtlasPage *next = TextAtlasPage_nextField(cur);
         const GraphicsImage *img = TextAtlasPage_imageField(cur);
-        if (arena && GraphicsImage_isValid(img))
+        if (arena.pointer && arena.pointer != FREED && GraphicsImage_isValid(img))
             ImageArena_free(arena, GraphicsImage_data(img));
         MemoryArena_free(Compositor_arena(), cur);
         cur = next;
     }
-    MemoryArena_free(Compositor_arena(), atlas);
+    Object_free(*atlas);
 }
 
-const GraphicsImage *TextAtlas_image(const TextAtlas *atlas) {
+const GraphicsImage *TextAtlas_image(TextAtlas atlas) {
     return TextAtlas_pageImage(atlas, 0u);
 }
 
@@ -568,7 +649,7 @@ const GraphicsImage *TextAtlas_image(const TextAtlas *atlas) {
  * @param pageIndex 0-based page index
  * @return pointer to page GraphicsImage, or nullptr if out of range
  */
-const GraphicsImage *TextAtlas_pageImage(const TextAtlas *atlas, u32 pageIndex) {
+const GraphicsImage *TextAtlas_pageImage(TextAtlas atlas, u32 pageIndex) {
     struct TextAtlasPage *cur = TextAtlas_firstPageField(atlas);
     while (cur) {
         if (TextAtlasPage_indexField(cur) == pageIndex)
@@ -583,19 +664,19 @@ const GraphicsImage *TextAtlas_pageImage(const TextAtlas *atlas, u32 pageIndex) 
  * @param atlas TextAtlas instance
  * @return page count
  */
-u32 TextAtlas_pageCount(const TextAtlas *atlas) {
+u32 TextAtlas_pageCount(TextAtlas atlas) {
     return TextAtlas_pageCountField(atlas);
 }
 
-f32 TextAtlas_ascent(const TextAtlas *atlas) {
+f32 TextAtlas_ascent(TextAtlas atlas) {
     return TextAtlas_ascentField(atlas);
 }
 
-f32 TextAtlas_descent(const TextAtlas *atlas) {
+f32 TextAtlas_descent(TextAtlas atlas) {
     return TextAtlas_descentField(atlas);
 }
 
-f32 TextAtlas_lineHeight(const TextAtlas *atlas) {
+f32 TextAtlas_lineHeight(TextAtlas atlas) {
     return TextAtlas_lineHeightField(atlas);
 }
 
@@ -605,9 +686,9 @@ f32 TextAtlas_lineHeight(const TextAtlas *atlas) {
  * @param ch    ASCII character
  * @return advance width in pixels, or 0.0 for non-printable characters
  */
-f32 TextAtlas_glyphAdvance(const TextAtlas *atlas, utf8 ch) {
+f32 TextAtlas_glyphAdvance(TextAtlas atlas, utf8 ch) {
     u8 c = (u8) ch;
-    if (!atlas || c < 32u || c > 126u)
+    if (!atlas.pointer || atlas.pointer == FREED || c < 32u || c > 126u)
         return 0.0f;
     return TextAtlas_glyphAt(atlas, (u32) (c - 32u)).advanceX;
 }
@@ -620,8 +701,8 @@ f32 TextAtlas_glyphAdvance(const TextAtlas *atlas, utf8 ch) {
  * @param end   exclusive end byte offset
  * @return total horizontal advance in pixels
  */
-f32 TextAtlas_measureRange(const TextAtlas *atlas, string text, bytes start, bytes end) {
-    if (!atlas || !text || end <= start)
+f32 TextAtlas_measureRange(TextAtlas atlas, string text, bytes start, bytes end) {
+    if (!atlas.pointer || atlas.pointer == FREED || !text || end <= start)
         return 0.0f;
     f32 w = 0.0f;
     for (bytes i = start; i < end && text[i] != '\0'; i++)
@@ -639,8 +720,8 @@ f32 TextAtlas_measureRange(const TextAtlas *atlas, string text, bytes start, byt
  * @param x     local X coordinate relative to start of the line
  * @return nearest character byte index in [start, end]
  */
-bytes TextAtlas_hitIndex(const TextAtlas *atlas, string text, bytes start, bytes end, f32 x) {
-    if (!atlas || !text || end <= start || x <= 0.0f)
+bytes TextAtlas_hitIndex(TextAtlas atlas, string text, bytes start, bytes end, f32 x) {
+    if (!atlas.pointer || atlas.pointer == FREED || !text || end <= start || x <= 0.0f)
         return start;
     f32 pen = 0.0f;
     bytes i = start;
@@ -654,10 +735,10 @@ bytes TextAtlas_hitIndex(const TextAtlas *atlas, string text, bytes start, bytes
     return i;
 }
 
-fn TextAtlas_measure(const TextAtlas *atlas, string text, f32 *outW, f32 *outH) {
+fn TextAtlas_measure(TextAtlas atlas, string text, f32 *outW, f32 *outH) {
     f32 w = 0.0f;
     f32 h = TextAtlas_lineHeightField(atlas);
-    if (atlas && text) {
+    if (atlas.pointer && atlas.pointer != FREED && text) {
         for (bytes i = 0u; text[i] != '\0'; i++)
             w += TextAtlas_glyphAdvance(atlas, text[i]);
     }
@@ -670,17 +751,25 @@ fn TextAtlas_measure(const TextAtlas *atlas, string text, f32 *outW, f32 *outH) 
 /** ---------------------------------------------------------------- TextBatch */
 
 ;;CONSTRUCTOR
-TextBatch *TextBatch_1(u32 initialCapacity) {
+TextBatch TextBatch_1(u32 initialCapacity) {
+    TextBatch empty;
+    empty.id = 0u;
+    empty.pointer = nullptr;
+
     u32 cap = initialCapacity > 0u ? initialCapacity : TEXT_DEFAULT_CAP;
-    TextBatch *b = (TextBatch*) MemoryArena_alloc(Compositor_arena(), 0, sizeof(TextBatch));
-    if (!b)
-        return nullptr;
-    memset(b, 0, sizeof(TextBatch));
+    TextBatchData *data = (TextBatchData*) MemoryArena_alloc(Compositor_arena(), TYPE_BYTE_ARRAY, sizeof(TextBatchData));
+    if (!data)
+        return empty;
+    memset(data, 0, sizeof(TextBatchData));
+    TextBatch b;
+    b.id = TYPE_BYTE_ARRAY;
+    b.pointer = data;
+
     GlyphPrim *items = (GlyphPrim*) MemoryArena_alloc(
         Compositor_arena(), 0, (bytes) cap * sizeof(GlyphPrim));
     if (!items) {
-        MemoryArena_free(Compositor_arena(), b);
-        return nullptr;
+        Object_free(b);
+        return empty;
     }
     TextBatch_setItemsField(b, items);
     TextBatch_setCapField(b, cap);
@@ -692,33 +781,36 @@ TextBatch *TextBatch_1(u32 initialCapacity) {
 fn TextBatch_destroy(TextBatch *batch) {
     if (!batch)
         return;
-    if (TextBatch_itemsField(batch))
-        MemoryArena_free(Compositor_arena(), TextBatch_itemsField(batch));
-    MemoryArena_free(Compositor_arena(), batch);
+    TextBatch handle = *batch;
+    if (!handle.pointer || handle.pointer == FREED)
+        return;
+    if (TextBatch_itemsField(handle))
+        MemoryArena_free(Compositor_arena(), TextBatch_itemsField(handle));
+    Object_free(*batch);
 }
 
-fn TextBatch_reset(TextBatch *batch)
+fn TextBatch_reset(TextBatch batch)
 {
     TextBatch_setCountField(batch, 0u);
     TextBatch_setClipField(batch, CollageClip_0());
 }
 
-fn TextBatch_setClip(TextBatch *batch, CollageClip clip)
+fn TextBatch_setClip(TextBatch batch, CollageClip clip)
 {
     TextBatch_setClipField(batch, clip);
 }
 
-fn TextBatch_clearClip(TextBatch *batch)
+fn TextBatch_clearClip(TextBatch batch)
 {
     TextBatch_setClipField(batch, CollageClip_0());
 }
 
-u32 TextBatch_count(const TextBatch *batch) {
+u32 TextBatch_count(TextBatch batch) {
     return TextBatch_countField(batch);
 }
 
-static bool textBatchPushPrim(TextBatch *batch, GlyphPrim prim) {
-    if (!batch)
+private bool textBatchPushPrim(TextBatch batch, GlyphPrim prim) {
+    if (!batch.pointer || batch.pointer == FREED)
         return false;
     u32 n = TextBatch_countField(batch);
     u32 cap = TextBatch_capField(batch);
@@ -791,13 +883,13 @@ static bool textIsLigaturePair(utf8 a, utf8 b) {
  * @param clip      clip rectangle in target pixels (empty disables clip)
  * @return true on success, false on invalid arguments or allocation failure
  */
-static bool textPushRangeInternal(TextBatch *batch, TextAtlas *atlas,
+static bool textPushRangeInternal(TextBatch batch, TextAtlas atlas,
                                 f32 x, f32 y, string text, bytes start, bytes end,
                                 bool ligatures, u32 colorRGBA,
                                 f32 rotXRad, f32 rotYRad, f32 rotZRad,
                                 f32 perspective, f32 pivotX, f32 pivotY,
                                 const f32 h[9], Rect clip) {
-    if (!batch || !atlas || !text)
+    if (!batch.pointer || batch.pointer == FREED || !atlas.pointer || atlas.pointer == FREED || !text)
         return false;
     if (end <= start)
         return true;
@@ -901,7 +993,7 @@ static bool textPushRangeInternal(TextBatch *batch, TextAtlas *atlas,
     return true;
 }
 
-bool TextBatch_pushTextRangeTransform(TextBatch *batch, TextAtlas *atlas,
+bool TextBatch_pushTextRangeTransform(TextBatch batch, TextAtlas atlas,
                                       f32 x, f32 y, string text, bytes start, bytes end,
                                       bool ligatures, u32 colorRGBA,
                                       f32 rotXRad, f32 rotYRad, f32 rotZRad,
@@ -911,7 +1003,7 @@ bool TextBatch_pushTextRangeTransform(TextBatch *batch, TextAtlas *atlas,
                                  perspective, pivotX, pivotY, nullptr, clip);
 }
 
-bool TextBatch_pushTextRangeMatrix(TextBatch *batch, TextAtlas *atlas,
+bool TextBatch_pushTextRangeMatrix(TextBatch batch, TextAtlas atlas,
                                    f32 x, f32 y, string text, bytes start, bytes end,
                                    bool ligatures, u32 colorRGBA,
                                    const f32 h[9], Rect clip) {
@@ -920,7 +1012,7 @@ bool TextBatch_pushTextRangeMatrix(TextBatch *batch, TextAtlas *atlas,
                                  0.0f, 0.0f, 0.0f, h, clip);
 }
 
-bool TextBatch_pushTextRangeRotated(TextBatch *batch, TextAtlas *atlas,
+bool TextBatch_pushTextRangeRotated(TextBatch batch, TextAtlas atlas,
                                     f32 x, f32 y, string text, bytes start, bytes end,
                                     bool ligatures, u32 colorRGBA,
                                     f32 rotationRad, f32 pivotX, f32 pivotY, Rect clip) {
@@ -929,14 +1021,14 @@ bool TextBatch_pushTextRangeRotated(TextBatch *batch, TextAtlas *atlas,
                                             0.0f, pivotX, pivotY, clip);
 }
 
-bool TextBatch_pushTextRange(TextBatch *batch, TextAtlas *atlas,
+bool TextBatch_pushTextRange(TextBatch batch, TextAtlas atlas,
                              f32 x, f32 y, string text, bytes start, bytes end,
                              bool ligatures, u32 colorRGBA, Rect clip) {
     return TextBatch_pushTextRangeRotated(batch, atlas, x, y, text, start, end,
                                           ligatures, colorRGBA, 0.0f, 0.0f, 0.0f, clip);
 }
 
-bool TextBatch_pushText(TextBatch *batch, TextAtlas *atlas,
+bool TextBatch_pushText(TextBatch batch, TextAtlas atlas,
                         f32 x, f32 y, string text, u32 colorRGBA, Rect clip) {
     if (!text)
         return false;
@@ -990,15 +1082,15 @@ static bool textInvertH3(const f32 h[9], f32 inv[9]) {
     return true;
 }
 
-static bool textRenderSoftware(const TextBatch *batch, const TextAtlas *atlas,
-                               const ImagePool *dstPool, const ImagePool *atlasPool,
-                               Image *target) {
+private bool textRenderSoftware(TextBatch batch, TextAtlas atlas,
+                                ImagePool dstPool, ImagePool atlasPool,
+                                Image *target) {
     const GraphicsImage *dstGi = Image_asGraphicsConst(target);
     if (!dstGi)
         return false;
 
     u8 *dstPx = (u8*) ImageMemory_map(dstPool, GraphicsImage_data(dstGi));
-    if (!dstPx && atlasPool)
+    if (!dstPx && atlasPool.pointer && atlasPool.pointer != FREED)
         dstPx = (u8*) ImageMemory_map(atlasPool, GraphicsImage_data(dstGi));
     if (!dstPx)
         return false;
@@ -1014,8 +1106,9 @@ static bool textRenderSoftware(const TextBatch *batch, const TextAtlas *atlas,
         const GraphicsImage *aImg = TextAtlas_pageImage(atlas, g.pageIndex);
         if (!aImg)
             continue;
-        const u8 *atlasPx = (const u8*) ImageMemory_map(atlasPool ? atlasPool : dstPool, GraphicsImage_data(aImg));
-        if (!atlasPx && dstPool)
+        ImagePool primaryAtlasPool = (atlasPool.pointer && atlasPool.pointer != FREED) ? atlasPool : dstPool;
+        const u8 *atlasPx = (const u8*) ImageMemory_map(primaryAtlasPool, GraphicsImage_data(aImg));
+        if (!atlasPx && dstPool.pointer && dstPool.pointer != FREED)
             atlasPx = (const u8*) ImageMemory_map(dstPool, GraphicsImage_data(aImg));
         if (!atlasPx)
             continue;
@@ -1195,8 +1288,8 @@ static bool textRenderSoftware(const TextBatch *batch, const TextAtlas *atlas,
     return true;
 }
 
-static Graphics *s_textShaderOwner = nullptr;
-static u32 s_textShaderId = 0u;
+private any s_textShaderOwnerPtr = nullptr;
+private u32 s_textShaderId = 0u;
 
 /**
  * Registers the collage_text.metal hardware render pipeline once per Graphics
@@ -1204,8 +1297,8 @@ static u32 s_textShaderId = 0u;
  * @param g active Graphics context
  * @return non-zero render shader ID on success, or 0 on registration failure
  */
-static u32 textEnsureShader(Graphics *g) {
-    if (s_textShaderOwner == g && s_textShaderId != 0u)
+private u32 textEnsureShader(Graphics g) {
+    if (s_textShaderOwnerPtr == g.pointer && s_textShaderId != 0u)
         return s_textShaderId;
     static string paths[4] = {
         "vex/graphvex/compositor/shader/msl/collage_text.metal",
@@ -1217,7 +1310,7 @@ static u32 textEnsureShader(Graphics *g) {
     for (u32 i = 0u; i < 4u && sid == 0u; i++)
         sid = Graphics_registerRender(g, paths[i], "collage_text_vert:collage_text_frag");
     if (sid != 0u) {
-        s_textShaderOwner = g;
+        s_textShaderOwnerPtr = g.pointer;
         s_textShaderId = sid;
     }
     return sid;
@@ -1234,16 +1327,21 @@ static u32 textEnsureShader(Graphics *g) {
  * @param target destination RGBA8 GraphicsImage
  * @return true on success, false on validation, upload, or draw failure
  */
-bool TextBatch_render(const TextBatch *batch, const TextAtlas *atlas,
-                      Graphics *g, CompositorArena *arena, Image *target) {
-    if (!batch || !atlas || !g || !arena || !Image_isValid(target))
+bool TextBatch_render(TextBatch batch, TextAtlas atlas,
+                      Graphics g, CompositorArena arena, Image *target) {
+    if (!batch.pointer || batch.pointer == FREED ||
+        !atlas.pointer || atlas.pointer == FREED ||
+        !g.pointer || g.pointer == FREED ||
+        !arena.pointer || arena.pointer == FREED ||
+        !Image_isValid(target)) {
         return false;
+    }
     u32 count = TextBatch_countField(batch);
     if (count == 0u)
         return true;
 
-    const ImagePool *arenaPool = ImageArena_pool(arena);
-    const ImagePool *atlasPool = ImageArena_pool(TextAtlas_arenaField(atlas));
+    ImagePool arenaPool = ImageArena_pool(arena);
+    ImagePool atlasPool = ImageArena_pool(TextAtlas_arenaField(atlas));
     if (textIsSoftwareDriver(Graphics_driverName(g))) {
         if (Graphics_pendingCount(g) > 0u && !Graphics_submit(g))
             return false;
@@ -1255,7 +1353,7 @@ bool TextBatch_render(const TextBatch *batch, const TextAtlas *atlas,
         return false;
 
     (discard) Graphics_attachPool(g, arenaPool);
-    if (atlasPool)
+    if (atlasPool.pointer && atlasPool.pointer != FREED)
         (discard) Graphics_attachPool(g, atlasPool);
 
     const GlyphPrim *items = TextBatch_itemsField(batch);

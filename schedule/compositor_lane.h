@@ -11,19 +11,18 @@
 #include "graphvex.h"
 
 ;;CLASSNAME("CompositorLane")
+CLASS(CompositorLane);
 
-typedef struct CompositorLane CompositorLane;
-
-CompositorLane *CompositorLane_1(Graphics *g);
+CompositorLane CompositorLane_1(Graphics g);
 #define CompositorLane(...) CONSTRUCTOR_DISPATCH(CompositorLane, __VA_ARGS__)
 fn CompositorLane_destroy(CompositorLane *lane);
 
-bool CompositorLane_submit(CompositorLane *lane, VThreadTaskFn passFn, any userdata);
-bool CompositorLane_waitProducer(CompositorLane *lane, vthread producer, u64 fenceValue);
-u64 CompositorLane_signal(CompositorLane *lane);
-bool CompositorLane_flush(CompositorLane *lane, u32 timeoutMs);
+bool CompositorLane_submit(CompositorLane lane, VThreadTaskFn passFn, any userdata);
+bool CompositorLane_waitProducer(CompositorLane lane, vthread producer, u64 fenceValue);
+u64 CompositorLane_signal(CompositorLane lane);
+bool CompositorLane_flush(CompositorLane lane, u32 timeoutMs);
 
-vthread CompositorLane_vthread(const CompositorLane *lane);
-u64 CompositorLane_fenceValue(const CompositorLane *lane);
+vthread CompositorLane_vthread(CompositorLane lane);
+u64 CompositorLane_fenceValue(CompositorLane lane);
 
 #endif

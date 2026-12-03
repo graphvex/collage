@@ -149,7 +149,7 @@ static fn Compositor_writeLinear(u8 *buf, u32 stride, u32 x, u32 y, const f32 p[
  * @param g active Graphics context
  * @return true if driver name starts with "soft", false on GPU drivers
  */
-static bool Compositor_isSoftwareDriver(const Graphics *g) {
+static bool Compositor_isSoftwareDriver(Graphics g) {
     string name = Graphics_driverName(g);
     return name != nullptr && name[0] == 's' && name[1] == 'o' && name[2] == 'f' && name[3] == 't';
 }
@@ -209,20 +209,20 @@ static fn Compositor_sampleLinearBilinear(const u8 *buf, u32 stride, f32 fx, f32
     }
 }
 
-static u8 *compMapBuffer(const ImagePool *primary, const ImagePool *aux, const GraphicsImage *img)
+static u8 *compMapBuffer(ImagePool primary, ImagePool aux, const GraphicsImage *img)
 {
     vpointer addr = GraphicsImage_data(img);
     if (addr == 0u)
         return nullptr;
 
-    u8 *p = primary ? (u8*) ImageMemory_map(primary, addr) : nullptr;
-    if (!p && aux)
+    u8 *p = (primary.pointer && primary.pointer != FREED) ? (u8*) ImageMemory_map(primary, addr) : nullptr;
+    if (!p && aux.pointer && aux.pointer != FREED)
         p = (u8*) ImageMemory_map(aux, addr);
 
     return p;
 }
 
-static bool Compositor_swBlurPass(const ImagePool *pool, const ImagePool *aux, const GraphicsImage *dst,
+static bool Compositor_swBlurPass(ImagePool pool, ImagePool aux, const GraphicsImage *dst,
                                   const GraphicsImage *src, CollageBlurUniform u, bool vertical) {
     u8 *dstBase = compMapBuffer(pool, aux, dst);
     const u8 *srcBase = compMapBuffer(pool, aux, src);
@@ -255,7 +255,7 @@ static bool Compositor_swBlurPass(const ImagePool *pool, const ImagePool *aux, c
     return true;
 }
 
-static bool Compositor_swGaussianPass(const ImagePool *pool, const ImagePool *aux, const GraphicsImage *dst,
+static bool Compositor_swGaussianPass(ImagePool pool, ImagePool aux, const GraphicsImage *dst,
                                       const GraphicsImage *src, CollageBlurUniform u, bool vertical) {
     u8 *dstBase = compMapBuffer(pool, aux, dst);
     const u8 *srcBase = compMapBuffer(pool, aux, src);
@@ -297,7 +297,7 @@ static bool Compositor_swGaussianPass(const ImagePool *pool, const ImagePool *au
     return true;
 }
 
-static bool Compositor_swKawaseDown(const ImagePool *pool, const ImagePool *aux, const GraphicsImage *dst,
+static bool Compositor_swKawaseDown(ImagePool pool, ImagePool aux, const GraphicsImage *dst,
                                     const GraphicsImage *src, CollageKawaseUniform u) {
     u8 *dstBase = compMapBuffer(pool, aux, dst);
     const u8 *srcBase = compMapBuffer(pool, aux, src);
@@ -326,7 +326,7 @@ static bool Compositor_swKawaseDown(const ImagePool *pool, const ImagePool *aux,
     return true;
 }
 
-static bool Compositor_swKawaseUp(const ImagePool *pool, const ImagePool *aux, const GraphicsImage *dst,
+static bool Compositor_swKawaseUp(ImagePool pool, ImagePool aux, const GraphicsImage *dst,
                                   const GraphicsImage *src, CollageKawaseUniform u) {
     u8 *dstBase = compMapBuffer(pool, aux, dst);
     const u8 *srcBase = compMapBuffer(pool, aux, src);
@@ -359,7 +359,7 @@ static bool Compositor_swKawaseUp(const ImagePool *pool, const ImagePool *aux, c
     return true;
 }
 
-static bool Compositor_swKawasePass(const ImagePool *pool, const ImagePool *aux, const GraphicsImage *dst,
+static bool Compositor_swKawasePass(ImagePool pool, ImagePool aux, const GraphicsImage *dst,
                                     const GraphicsImage *src, CollageKawaseUniform u) {
     u8 *dstBase = compMapBuffer(pool, aux, dst);
     const u8 *srcBase = compMapBuffer(pool, aux, src);
@@ -394,7 +394,7 @@ static bool Compositor_swKawasePass(const ImagePool *pool, const ImagePool *aux,
  * @param u    blend dimensions, placement offset, and optional clip rect
  * @return true on success, false if either buffer cannot be mapped
  */
-static bool Compositor_swBlendOver(const ImagePool *pool, const ImagePool *aux, const GraphicsImage *dst,
+static bool Compositor_swBlendOver(ImagePool pool, ImagePool aux, const GraphicsImage *dst,
                                    const GraphicsImage *src, CollageBlendUniform u) {
     u8 *dstBase = compMapBuffer(pool, aux, dst);
     const u8 *srcBase = compMapBuffer(pool, aux, src);
@@ -443,7 +443,7 @@ static bool Compositor_swBlendOver(const ImagePool *pool, const ImagePool *aux, 
  * @param outBlurred  output blurred GraphicsImage handle
  * @return true on success, false on allocation or dispatch failure
  */
-static bool Compositor_runSeparableBlur(Graphics *g, CompositorArena *arena,
+static bool Compositor_runSeparableBlur(Graphics g, CompositorArena arena,
                                         u32 blurHShader, u32 blurVShader,
                                         const GraphicsImage *src, u32 radius,
                                         GraphicsImage *outBlurred) {
@@ -452,7 +452,7 @@ static bool Compositor_runSeparableBlur(Graphics *g, CompositorArena *arena,
     u32 expW = sw + 2u * radius;
     u32 expH = sh + 2u * radius;
 
-    const ImagePool *arenaPool = ImageArena_pool(arena);
+    ImagePool arenaPool = ImageArena_pool(arena);
     (discard) Graphics_attachPool(g, arenaPool);
 
     GraphicsImage mid = GraphicsImage(g, arena, expW, sh, PIXEL_FORMAT_RGBA8_UNORM);
@@ -485,7 +485,7 @@ static bool Compositor_runSeparableBlur(Graphics *g, CompositorArena *arena,
     if (Compositor_isSoftwareDriver(g)) {
         if (!Graphics_submit(g))
             return false;
-        const ImagePool *pool = Graphics_pool(g);
+        ImagePool pool = Graphics_pool(g);
         if (!Compositor_swBlurPass(pool, arenaPool, &mid, src, uh, false) ||
             !Compositor_swBlurPass(pool, arenaPool, &dst, &mid, uv, true))
             return false;
@@ -511,7 +511,7 @@ static bool Compositor_runSeparableBlur(Graphics *g, CompositorArena *arena,
     return true;
 }
 
-static bool Compositor_runBlendOver(Graphics *g, CompositorArena *arena, u32 blendShader,
+static bool Compositor_runBlendOver(Graphics g, CompositorArena arena, u32 blendShader,
                                     GraphicsImage *dst, const GraphicsImage *src,
                                     i32 dstX, i32 dstY, GraphicsRect clip) {
     CollageBlendUniform u = null;
@@ -527,7 +527,7 @@ static bool Compositor_runBlendOver(Graphics *g, CompositorArena *arena, u32 ble
     u.clipY0 = clip.y0;
     u.clipX1 = clip.x1;
     u.clipY1 = clip.y1;
-    const ImagePool *arenaPool = ImageArena_pool(arena);
+    ImagePool arenaPool = ImageArena_pool(arena);
     (discard) Graphics_attachPool(g, arenaPool);
     if (Compositor_isSoftwareDriver(g)) {
         if (!Graphics_submit(g))
@@ -541,7 +541,7 @@ static bool Compositor_runBlendOver(Graphics *g, CompositorArena *arena, u32 ble
     return Graphics_dispatchWithSource(g, blendShader, GraphicsImage_imageConst(src), u.srcWidth, u.srcHeight, 1u, uAddr, sizeof u);
 }
 
-static Graphics *s_scopeCachedGraphics = nullptr;
+private any s_scopeCachedGraphicsPtr = nullptr;
 static u32 s_scopeBlurHShader = 0u;
 static u32 s_scopeBlurVShader = 0u;
 static u32 s_scopeGaussHShader = 0u;
@@ -559,7 +559,7 @@ static u32 s_scopeBlendModeShader = 0u;
  * @param entry MSL compute kernel function name
  * @return non-zero shader ID on success, or 0 on failure
  */
-static u32 Compositor_registerKernel(Graphics *g, string entry) {
+static u32 Compositor_registerKernel(Graphics g, string entry) {
     static string paths[4] = {
         "vex/graphvex/compositor/shader/msl/collage_scope.metal",
         "worktree/vex/graphvex/compositor/shader/msl/collage_scope.metal",
@@ -581,8 +581,8 @@ static u32 Compositor_registerKernel(Graphics *g, string entry) {
  * @param outBlend receives cached blend-over shader ID
  * @return true if all kernels are ready, false on registration failure
  */
-static bool Compositor_ensureScopeShaders(Graphics *g, u32 *outBlurH, u32 *outBlurV, u32 *outBlend) {
-    if (s_scopeCachedGraphics == g &&
+static bool Compositor_ensureScopeShaders(Graphics g, u32 *outBlurH, u32 *outBlurV, u32 *outBlend) {
+    if (s_scopeCachedGraphicsPtr == g.pointer &&
         s_scopeBlurHShader != 0u && s_scopeBlurVShader != 0u &&
         s_scopeGaussHShader != 0u && s_scopeGaussVShader != 0u &&
         s_scopeKawaseDownShader != 0u && s_scopeKawaseUpShader != 0u &&
@@ -609,7 +609,7 @@ static bool Compositor_ensureScopeShaders(Graphics *g, u32 *outBlurH, u32 *outBl
         blend == 0u || colorF == 0u || blendM == 0u) {
         return false;
     }
-    s_scopeCachedGraphics = g;
+    s_scopeCachedGraphicsPtr = g.pointer;
     s_scopeBlurHShader = blurH;
     s_scopeBlurVShader = blurV;
     s_scopeGaussHShader = gaussH;
@@ -626,7 +626,7 @@ static bool Compositor_ensureScopeShaders(Graphics *g, u32 *outBlurH, u32 *outBl
     return true;
 }
 
-static bool Compositor_dispatchKawase(Graphics *g, CompositorArena *arena, u32 shaderId,
+static bool Compositor_dispatchKawase(Graphics g, CompositorArena arena, u32 shaderId,
                                       GraphicsImage *dst, const GraphicsImage *src,
                                       f32 offset, bool clampEdge, u32 swKind) {
     CollageKawaseUniform u = null;
@@ -638,12 +638,12 @@ static bool Compositor_dispatchKawase(Graphics *g, CompositorArena *arena, u32 s
     u.dstStrideBytes = GraphicsImage_strideBytes(dst);
     u.offset = offset;
     u.clampEdge = clampEdge ? 1u : 0u;
-    const ImagePool *arenaPool = ImageArena_pool(arena);
+    ImagePool arenaPool = ImageArena_pool(arena);
     (discard) Graphics_attachPool(g, arenaPool);
     if (Compositor_isSoftwareDriver(g)) {
         if (!Graphics_submit(g))
             return false;
-        const ImagePool *pool = Graphics_pool(g);
+        ImagePool pool = Graphics_pool(g);
         if (swKind == 0u)
             return Compositor_swKawaseDown(pool, arenaPool, dst, src, u);
         if (swKind == 1u)
@@ -657,7 +657,7 @@ static bool Compositor_dispatchKawase(Graphics *g, CompositorArena *arena, u32 s
     return Graphics_dispatchWithSource(g, shaderId, GraphicsImage_imageConst(src), u.dstWidth, u.dstHeight, 1u, uAddr, sizeof u);
 }
 
-static bool Compositor_runSeparableMode(Graphics *g, CompositorArena *arena,
+static bool Compositor_runSeparableMode(Graphics g, CompositorArena arena,
                                         u32 hShader, u32 vShader,
                                         const GraphicsImage *src, u32 radius,
                                         bool clampEdge, bool isGaussian,
@@ -668,7 +668,7 @@ static bool Compositor_runSeparableMode(Graphics *g, CompositorArena *arena,
     u32 expH = clampEdge ? sh : (sh + 2u * radius);
     i32 off = clampEdge ? 0 : -(i32) radius;
 
-    const ImagePool *arenaPool = ImageArena_pool(arena);
+    ImagePool arenaPool = ImageArena_pool(arena);
     (discard) Graphics_attachPool(g, arenaPool);
 
     GraphicsImage mid = GraphicsImage(g, arena, expW, sh, PIXEL_FORMAT_RGBA8_UNORM);
@@ -701,7 +701,7 @@ static bool Compositor_runSeparableMode(Graphics *g, CompositorArena *arena,
     if (Compositor_isSoftwareDriver(g)) {
         if (!Graphics_submit(g))
             return false;
-        const ImagePool *pool = Graphics_pool(g);
+        ImagePool pool = Graphics_pool(g);
         if (isGaussian) {
             if (!Compositor_swGaussianPass(pool, arenaPool, &mid, src, uh, false) ||
                 !Compositor_swGaussianPass(pool, arenaPool, &dst, &mid, uv, true))
@@ -733,7 +733,7 @@ static bool Compositor_runSeparableMode(Graphics *g, CompositorArena *arena,
     return true;
 }
 
-static bool Compositor_padTransparent(Graphics *g, CompositorArena *arena,
+static bool Compositor_padTransparent(Graphics g, CompositorArena arena,
                                       const GraphicsImage *src, u32 pad,
                                       GraphicsImage *outPadded) {
     u32 sw = GraphicsImage_width(src);
@@ -750,7 +750,7 @@ static bool Compositor_padTransparent(Graphics *g, CompositorArena *arena,
     return true;
 }
 
-static bool Compositor_runBlur(Graphics *g, CompositorArena *arena,
+static bool Compositor_runBlur(Graphics g, CompositorArena arena,
                                const GraphicsImage *src, u32 radius,
                                u32 blurMode, bool clampEdge,
                                GraphicsImage *outBlurred) {
@@ -857,14 +857,14 @@ static bool Compositor_runBlur(Graphics *g, CompositorArena *arena,
  * @param outImage   output composed GraphicsImage handle
  * @return true on success, false on validation or submission failure
  */
-bool CompositorScope_render(Graphics *g, CompositorArena *arena,
+bool CompositorScope_render(Graphics g, CompositorArena arena,
                             CompositorScopeKind scope,
                             const GraphicsImage *baseline,
                             const GraphicsImage *decoration, i32 decX, i32 decY,
                             const GraphicsImage *content, i32 contentX, i32 contentY,
                             u32 blurRadius,
                             GraphicsImage *outImage) {
-    if (!g || !arena || !outImage ||
+    if (!g.pointer || g.pointer == FREED || !arena.pointer || arena.pointer == FREED || !outImage ||
         !GraphicsImage_isValid(baseline) ||
         !GraphicsImage_isValid(decoration) ||
         !GraphicsImage_isValid(content))
@@ -1135,7 +1135,7 @@ static fn compEvalBlend(const f32 cb[3], const f32 cs[3], u32 mode, f32 out[3])
     }
 }
 
-static bool compSwColorFilter(const ImagePool *pool, const ImagePool *aux, const GraphicsImage *dst,
+static bool compSwColorFilter(ImagePool pool, ImagePool aux, const GraphicsImage *dst,
                               const GraphicsImage *src, CollageColorFilterUniform u)
 {
     u8 *dstBase = compMapBuffer(pool, aux, dst);
@@ -1225,7 +1225,7 @@ static bool compSwColorFilter(const ImagePool *pool, const ImagePool *aux, const
     return true;
 }
 
-static bool compSwBlendMode(const ImagePool *pool, const ImagePool *aux, const GraphicsImage *dst,
+static bool compSwBlendMode(ImagePool pool, ImagePool aux, const GraphicsImage *dst,
                             const GraphicsImage *src, CollageBlendModeUniform u)
 {
     u8 *dstBase = compMapBuffer(pool, aux, dst);
@@ -1305,13 +1305,13 @@ static bool compSwBlendMode(const ImagePool *pool, const ImagePool *aux, const G
     return true;
 }
 
-static bool compRunColorFilter(Graphics *g, CompositorArena *arena,
+static bool compRunColorFilter(Graphics g, CompositorArena arena,
                                const GraphicsImage *src, CompositorFilterParams f,
                                GraphicsImage *outImg)
 {
     u32 w = GraphicsImage_width(src);
     u32 h = GraphicsImage_height(src);
-    const ImagePool *arenaPool = ImageArena_pool(arena);
+    ImagePool arenaPool = ImageArena_pool(arena);
     (discard) Graphics_attachPool(g, arenaPool);
 
     GraphicsImage dst = GraphicsImage(g, arena, w, h, PIXEL_FORMAT_RGBA8_UNORM);
@@ -1355,7 +1355,7 @@ static bool compRunColorFilter(Graphics *g, CompositorArena *arena,
     return true;
 }
 
-static bool compRunBlendMode(Graphics *g, CompositorArena *arena, GraphicsImage *dst,
+static bool compRunBlendMode(Graphics g, CompositorArena arena, GraphicsImage *dst,
                              const GraphicsImage *src, i32 dstX, i32 dstY,
                              Rect maskRect, CornerRadius radius, Rect clip,
                              u32 blendMode, bool replaceMode)
@@ -1387,7 +1387,7 @@ static bool compRunBlendMode(Graphics *g, CompositorArena *arena, GraphicsImage 
     u.radiusBL = radius.bottomLeft;
     u.replaceMode = replaceMode ? 1u : 0u;
 
-    const ImagePool *arenaPool = ImageArena_pool(arena);
+    ImagePool arenaPool = ImageArena_pool(arena);
     (discard) Graphics_attachPool(g, arenaPool);
 
     if (Compositor_isSoftwareDriver(g)) {
@@ -1406,12 +1406,12 @@ static bool compRunBlendMode(Graphics *g, CompositorArena *arena, GraphicsImage 
                                        uAddr, sizeof(CollageBlendModeUniform));
 }
 
-bool Compositor_applyBackdropFilter(Graphics *g, CompositorArena *arena,
+bool Compositor_applyBackdropFilter(Graphics g, CompositorArena arena,
                                     GraphicsImage *target, Rect region,
                                     CornerRadius radius, Rect clip,
                                     CompositorFilterParams filter)
 {
-    if (!g || !arena || !GraphicsImage_isValid(target))
+    if (!g.pointer || g.pointer == FREED || !arena.pointer || arena.pointer == FREED || !GraphicsImage_isValid(target))
         return false;
 
     u32 blurR = filter.blurRadius > 0.0f ? (u32) ceilf(filter.blurRadius) : 0u;
@@ -1477,13 +1477,13 @@ bool Compositor_applyBackdropFilter(Graphics *g, CompositorArena *arena,
     return compRunBlendMode(g, arena, target, &cur, curX, curY, region, radius, clip, 0u, true);
 }
 
-bool Compositor_compositeLayer(Graphics *g, CompositorArena *arena,
+bool Compositor_compositeLayer(Graphics g, CompositorArena arena,
                                GraphicsImage *dst, const GraphicsImage *src,
                                i32 dstX, i32 dstY, Rect maskRect,
                                CornerRadius radius, Rect clip,
                                u32 blendMode, CompositorFilterParams filter)
 {
-    if (!g || !arena || !GraphicsImage_isValid(dst) || !GraphicsImage_isValid(src))
+    if (!g.pointer || g.pointer == FREED || !arena.pointer || arena.pointer == FREED || !GraphicsImage_isValid(dst) || !GraphicsImage_isValid(src))
         return false;
 
     u32 blurH = 0u;

@@ -128,7 +128,7 @@ typedef struct TextPassUniform {
     u32 _pad0;
 } TextPassUniform;
 
-typedef struct TextAtlas TextAtlas;
+CLASS(TextAtlas);
 
 /**
  * Creates a chained 512x512 R8 glyph atlas in ImageArena for the requested font.
@@ -137,59 +137,59 @@ typedef struct TextAtlas TextAtlas;
  * @param family      font family name
  * @param pixelHeight glyph height in pixels
  * @param bold        true for bold face
- * @return newly allocated TextAtlas or nullptr
+ * @return newly allocated TextAtlas or empty handle
  */
-TextAtlas *TextAtlas_5(Graphics *g, CompositorArena *arena,
-                       string family, f32 pixelHeight, bool bold);
+TextAtlas TextAtlas_5(Graphics g, CompositorArena arena,
+                      string family, f32 pixelHeight, bool bold);
 #define TextAtlas(...) CONSTRUCTOR_DISPATCH(TextAtlas, __VA_ARGS__)
 fn TextAtlas_destroy(TextAtlas *atlas);
-const GraphicsImage *TextAtlas_image(const TextAtlas *atlas);
-const GraphicsImage *TextAtlas_pageImage(const TextAtlas *atlas, u32 pageIndex);
-u32 TextAtlas_pageCount(const TextAtlas *atlas);
-f32 TextAtlas_ascent(const TextAtlas *atlas);
-f32 TextAtlas_descent(const TextAtlas *atlas);
-f32 TextAtlas_lineHeight(const TextAtlas *atlas);
-f32 TextAtlas_glyphAdvance(const TextAtlas *atlas, utf8 ch);
-f32 TextAtlas_measureRange(const TextAtlas *atlas, string text, bytes start, bytes end);
-bytes TextAtlas_hitIndex(const TextAtlas *atlas, string text, bytes start, bytes end, f32 x);
-fn TextAtlas_measure(const TextAtlas *atlas, string text, f32 *outW, f32 *outH);
+const GraphicsImage *TextAtlas_image(TextAtlas atlas);
+const GraphicsImage *TextAtlas_pageImage(TextAtlas atlas, u32 pageIndex);
+u32 TextAtlas_pageCount(TextAtlas atlas);
+f32 TextAtlas_ascent(TextAtlas atlas);
+f32 TextAtlas_descent(TextAtlas atlas);
+f32 TextAtlas_lineHeight(TextAtlas atlas);
+f32 TextAtlas_glyphAdvance(TextAtlas atlas, utf8 ch);
+f32 TextAtlas_measureRange(TextAtlas atlas, string text, bytes start, bytes end);
+bytes TextAtlas_hitIndex(TextAtlas atlas, string text, bytes start, bytes end, f32 x);
+fn TextAtlas_measure(TextAtlas atlas, string text, f32 *outW, f32 *outH);
 
 ;;CLASSNAME("TextBatch")
 
-typedef struct TextBatch TextBatch;
+CLASS(TextBatch);
 
 /**
  * Allocates a TextBatch with the requested initial glyph capacity.
  * @param initialCapacity initial GlyphPrim slot count (0 uses default)
- * @return newly allocated TextBatch or nullptr
+ * @return newly allocated TextBatch or empty handle
  */
-TextBatch *TextBatch_1(u32 initialCapacity);
+TextBatch TextBatch_1(u32 initialCapacity);
 #define TextBatch(...) CONSTRUCTOR_DISPATCH(TextBatch, __VA_ARGS__)
 fn TextBatch_destroy(TextBatch *batch);
-fn TextBatch_reset(TextBatch *batch);
-fn TextBatch_setClip(TextBatch *batch, CollageClip clip);
-fn TextBatch_clearClip(TextBatch *batch);
-u32 TextBatch_count(const TextBatch *batch);
-bool TextBatch_pushTextRange(TextBatch *batch, TextAtlas *atlas,
+fn TextBatch_reset(TextBatch batch);
+fn TextBatch_setClip(TextBatch batch, CollageClip clip);
+fn TextBatch_clearClip(TextBatch batch);
+u32 TextBatch_count(TextBatch batch);
+bool TextBatch_pushTextRange(TextBatch batch, TextAtlas atlas,
                              f32 x, f32 y, string text, bytes start, bytes end,
                              bool ligatures, u32 colorRGBA, Rect clip);
-bool TextBatch_pushTextRangeRotated(TextBatch *batch, TextAtlas *atlas,
+bool TextBatch_pushTextRangeRotated(TextBatch batch, TextAtlas atlas,
                                     f32 x, f32 y, string text, bytes start, bytes end,
                                     bool ligatures, u32 colorRGBA,
                                     f32 rotationRad, f32 pivotX, f32 pivotY, Rect clip);
-bool TextBatch_pushTextRangeTransform(TextBatch *batch, TextAtlas *atlas,
+bool TextBatch_pushTextRangeTransform(TextBatch batch, TextAtlas atlas,
                                       f32 x, f32 y, string text, bytes start, bytes end,
                                       bool ligatures, u32 colorRGBA,
                                       f32 rotXRad, f32 rotYRad, f32 rotZRad,
                                       f32 perspective, f32 pivotX, f32 pivotY, Rect clip);
-bool TextBatch_pushTextRangeMatrix(TextBatch *batch, TextAtlas *atlas,
+bool TextBatch_pushTextRangeMatrix(TextBatch batch, TextAtlas atlas,
                                    f32 x, f32 y, string text, bytes start, bytes end,
                                    bool ligatures, u32 colorRGBA,
                                    const f32 h[9], Rect clip);
-bool TextBatch_pushText(TextBatch *batch, TextAtlas *atlas,
+bool TextBatch_pushText(TextBatch batch, TextAtlas atlas,
                         f32 x, f32 y, string text, u32 colorRGBA, Rect clip);
-bool TextBatch_render(const TextBatch *batch, const TextAtlas *atlas,
-                      Graphics *g, CompositorArena *arena, Image *target);
+bool TextBatch_render(TextBatch batch, TextAtlas atlas,
+                      Graphics g, CompositorArena arena, Image *target);
 
 /** Platform CoreText hooks implemented in text_cocoa.m on Apple platforms. */
 any Compositor_textFontCreate(string family, f32 pixelHeight, bool bold,

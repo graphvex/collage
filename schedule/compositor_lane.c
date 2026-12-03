@@ -39,30 +39,52 @@
  */
 
 ;;GETTER
-static vthread compLaneWorker(const CompositorLane *lane)
+private vthread compLaneWorker(CompositorLane lane)
 {
-    return (*lane).worker;
+    CompositorLaneData *x = lane.pointer;
+
+    if (!x || x == FREED) {
+        vthread empty;
+        empty.id = 0u;
+        empty.pointer = nullptr;
+        return empty;
+    }
+
+    return (*x).worker;
 }
 
 ;;SETTER
-static fn compLaneSetWorker(CompositorLane *lane, vthread vt)
+private fn compLaneSetWorker(CompositorLane lane, vthread vt)
 {
-    (*lane).worker = vt;
+    CompositorLaneData *x = lane.pointer;
+
+    if (!x || x == FREED)
+        return;
+
+    (*x).worker = vt;
 }
 
 ;;CONSTRUCTOR
-CompositorLane *CompositorLane_1(Graphics *g)
+CompositorLane CompositorLane_1(Graphics g)
 {
-    CompositorLane *lane = (CompositorLane*) MemoryArena_alloc(
-        Compositor_arena(), 0u, sizeof(CompositorLane));
-    if (!lane)
-        return nullptr;
+    CompositorLane empty;
+    empty.id = 0u;
+    empty.pointer = nullptr;
 
-    memset(lane, 0, sizeof(CompositorLane));
+    CompositorLaneData *data = (CompositorLaneData*) MemoryArena_alloc(
+        Compositor_arena(), TYPE_BYTE_ARRAY, sizeof(CompositorLaneData));
+    if (!data)
+        return empty;
+
+    memset(data, 0, sizeof(CompositorLaneData));
+    CompositorLane lane;
+    lane.id = TYPE_BYTE_ARRAY;
+    lane.pointer = data;
+
     vthread vt = vthread(g, VTHREAD_ROLE_COLLAGE, "collage.compose");
-    if (!vt) {
-        MemoryArena_free(Compositor_arena(), lane);
-        return nullptr;
+    if (!vt.pointer || vt.pointer == FREED) {
+        Object_free(lane);
+        return empty;
     }
 
     compLaneSetWorker(lane, vt);
@@ -75,59 +97,71 @@ fn CompositorLane_destroy(CompositorLane *lane)
     if (!lane)
         return;
 
-    vthread vt = compLaneWorker(lane);
-    compLaneSetWorker(lane, nullptr);
-    if (vt)
-        vthread_destroy(vt);
+    CompositorLane handle = *lane;
+    if (!handle.pointer || handle.pointer == FREED)
+        return;
 
-    MemoryArena_free(Compositor_arena(), lane);
+    vthread vt = compLaneWorker(handle);
+    vthread empty;
+    empty.id = 0u;
+    empty.pointer = nullptr;
+    compLaneSetWorker(handle, empty);
+
+    if (vt.pointer && vt.pointer != FREED)
+        vthread_destroy(&vt);
+
+    Object_free(*lane);
 }
 
-bool CompositorLane_submit(CompositorLane *lane, VThreadTaskFn passFn, any userdata)
+bool CompositorLane_submit(CompositorLane lane, VThreadTaskFn passFn, any userdata)
 {
-    if (!lane)
+    if (!lane.pointer || lane.pointer == FREED)
         return false;
 
     return vthread_submit(compLaneWorker(lane), passFn, userdata);
 }
 
-bool CompositorLane_waitProducer(CompositorLane *lane, vthread producer, u64 fenceValue)
+bool CompositorLane_waitProducer(CompositorLane lane, vthread producer, u64 fenceValue)
 {
-    if (!lane)
+    if (!lane.pointer || lane.pointer == FREED)
         return false;
 
     return vthread_wait(compLaneWorker(lane), producer, fenceValue);
 }
 
-u64 CompositorLane_signal(CompositorLane *lane)
+u64 CompositorLane_signal(CompositorLane lane)
 {
-    if (!lane)
+    if (!lane.pointer || lane.pointer == FREED)
         return 0u;
 
     return vthread_signal(compLaneWorker(lane));
 }
 
-bool CompositorLane_flush(CompositorLane *lane, u32 timeoutMs)
+bool CompositorLane_flush(CompositorLane lane, u32 timeoutMs)
 {
-    if (!lane)
+    if (!lane.pointer || lane.pointer == FREED)
         return false;
 
     return vthread_flush(compLaneWorker(lane), timeoutMs);
 }
 
 ;;GETTER
-vthread CompositorLane_vthread(const CompositorLane *lane)
+vthread CompositorLane_vthread(CompositorLane lane)
 {
-    if (!lane)
-        return nullptr;
+    if (!lane.pointer || lane.pointer == FREED) {
+        vthread empty;
+        empty.id = 0u;
+        empty.pointer = nullptr;
+        return empty;
+    }
 
     return compLaneWorker(lane);
 }
 
 ;;GETTER
-u64 CompositorLane_fenceValue(const CompositorLane *lane)
+u64 CompositorLane_fenceValue(CompositorLane lane)
 {
-    if (!lane)
+    if (!lane.pointer || lane.pointer == FREED)
         return 0u;
 
     return vthread_fenceValue(compLaneWorker(lane));

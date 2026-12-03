@@ -299,7 +299,7 @@ RectI Compositor_expandedSupport(RectI baseSupport, const FilterStack *stack);
  * @param outImage   output composed GraphicsImage handle
  * @return true on success, false on validation or GPU submission failure
  */
-bool CompositorScope_render(Graphics *g, CompositorArena *arena,
+bool CompositorScope_render(Graphics g, CompositorArena arena,
                             CompositorScopeKind scope,
                             const GraphicsImage *baseline,
                             const GraphicsImage *decoration, i32 decX, i32 decY,
@@ -311,7 +311,7 @@ bool CompositorScope_render(Graphics *g, CompositorArena *arena,
  * Applies a live backdrop ElementFilter (blur + all 7 color ops) directly to
  * pixels already rendered in target inside the rounded-rect region.
  */
-bool Compositor_applyBackdropFilter(Graphics *g, CompositorArena *arena,
+bool Compositor_applyBackdropFilter(Graphics g, CompositorArena arena,
                                     GraphicsImage *target, Rect region,
                                     CornerRadius radius, Rect clip,
                                     CompositorFilterParams filter);
@@ -320,7 +320,7 @@ bool Compositor_applyBackdropFilter(Graphics *g, CompositorArena *arena,
  * Applies an optional ElementFilter (blur + color ops) to src and composites it
  * onto dst using any of the 17 W3C blend modes (0..16) and optional rounded mask.
  */
-bool Compositor_compositeLayer(Graphics *g, CompositorArena *arena,
+bool Compositor_compositeLayer(Graphics g, CompositorArena arena,
                                GraphicsImage *dst, const GraphicsImage *src,
                                i32 dstX, i32 dstY, Rect maskRect,
                                CornerRadius radius, Rect clip,

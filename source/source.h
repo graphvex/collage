@@ -33,7 +33,7 @@ _Static_assert(sizeof(SceneSource) == 64, "SceneSource obeys 32-byte multiple (6
 
 ;;CLASSNAME("AnimatedImage")
 
-typedef struct AnimatedImage AnimatedImage;
+CLASS(AnimatedImage);
 
 ;;CLASSNAME("ImagePrim")
 
@@ -119,39 +119,39 @@ SceneSource SceneSource_3(const Image *sceneImage, u64 sceneVersion, Rect eventR
 #define SceneSource(...) CONSTRUCTOR_DISPATCH(SceneSource, __VA_ARGS__)
 
 /** Decodes an image file (PNG/JPEG/WebP) from disk into an ImageArena GraphicsImage. */
-bool Compositor_loadImageFile(Graphics *g, ImageArena *arena, string path,
+bool Compositor_loadImageFile(Graphics g, ImageArena arena, string path,
                               u32 maxDimension, GraphicsImage *outImage);
 
 /** Decodes an animated GIF/multi-frame image from disk into ImageArena frames. */
-AnimatedImage *Compositor_loadAnimatedImageFile(Graphics *g, ImageArena *arena,
-                                                string path, u32 maxDimension);
-AnimatedImage *Compositor_proceduralAnimatedImage(Graphics *g, ImageArena *arena,
-                                                    u32 width, u32 height, u32 frameCount);
+AnimatedImage Compositor_loadAnimatedImageFile(Graphics g, ImageArena arena,
+                                               string path, u32 maxDimension);
+AnimatedImage Compositor_proceduralAnimatedImage(Graphics g, ImageArena arena,
+                                                 u32 width, u32 height, u32 frameCount);
 fn AnimatedImage_destroy(AnimatedImage *anim);
-u32 AnimatedImage_frameCount(const AnimatedImage *anim);
-u32 AnimatedImage_frameDelayMs(const AnimatedImage *anim, u32 index);
-GraphicsImage AnimatedImage_frame(const AnimatedImage *anim, u32 index);
-u32 AnimatedImage_width(const AnimatedImage *anim);
-u32 AnimatedImage_height(const AnimatedImage *anim);
+u32 AnimatedImage_frameCount(AnimatedImage anim);
+u32 AnimatedImage_frameDelayMs(AnimatedImage anim, u32 index);
+GraphicsImage AnimatedImage_frame(AnimatedImage anim, u32 index);
+u32 AnimatedImage_width(AnimatedImage anim);
+u32 AnimatedImage_height(AnimatedImage anim);
 
 /**
  * Draws src (GraphicsImage or GraphicsBackingImage) into target (Image) with
  * bilinear scaling, fit mode (0=native, 1=contain, 2=cover, 3=stretch),
  * rounded-corner SDF clipping, opacity, and rotation.
  */
-bool Compositor_drawImage(Graphics *g, CompositorArena *arena, Image *target,
+bool Compositor_drawImage(Graphics g, CompositorArena arena, Image *target,
                           const Image *src, Rect bounds, CornerRadius radius,
                           f32 opacity, f32 rotationRad, f32 pivotX, f32 pivotY,
                           Rect clip, u32 fitMode);
-bool Compositor_drawImageTransform(Graphics *g, CompositorArena *arena, Image *target,
+bool Compositor_drawImageTransform(Graphics g, CompositorArena arena, Image *target,
                                    const Image *src, Rect bounds, CornerRadius radius,
                                    f32 opacity, f32 rotXRad, f32 rotYRad, f32 rotZRad,
                                    f32 perspective, f32 pivotX, f32 pivotY,
                                    Rect clip, u32 fitMode);
-bool Compositor_drawImageMatrix(Graphics *g, CompositorArena *arena, Image *target,
+bool Compositor_drawImageMatrix(Graphics g, CompositorArena arena, Image *target,
                                 const Image *src, Rect bounds, CornerRadius radius,
                                 f32 opacity, const f32 h[9], Rect clip, u32 fitMode);
-bool Compositor_drawImageClipped(Graphics *g, CompositorArena *arena, Image *target,
+bool Compositor_drawImageClipped(Graphics g, CompositorArena arena, Image *target,
                                  const Image *src, Rect bounds, CornerRadius radius,
                                  f32 opacity, const f32 h[9], Rect clip,
                                  CollageClip roundedClip, u32 fitMode);

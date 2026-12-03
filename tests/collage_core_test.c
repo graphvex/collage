@@ -55,11 +55,11 @@ i32 main()
     CompositeScheduler_markComposed(&sched);
     check(!CompositeScheduler_needsComposite(&sched), "Clean after markComposed");
 
-    ImagePool *imgPool = ImagePool_software(4u * 1024u * 1024u);
-    Graphics *g = Graphics(imgPool);
-    CompositorArena *cAsset = Compositor_assetArena();
-    CompositorArena *cFrame = Compositor_frameArena();
-    check(cAsset != nullptr && cFrame != nullptr, "Compositor owns standalone CompositorPool/CompositorArena");
+    ImagePool imgPool = ImagePool_software(4u * 1024u * 1024u);
+    Graphics g = Graphics(imgPool);
+    CompositorArena cAsset = Compositor_assetArena();
+    CompositorArena cFrame = Compositor_frameArena();
+    check(cAsset.pointer != nullptr && cFrame.pointer != nullptr, "Compositor owns standalone CompositorPool/CompositorArena");
 
     GraphicsImage sceneImg = GraphicsImage(g, cAsset, 64u, 48u, PIXEL_FORMAT_RGBA8_UNORM);
     check(GraphicsImage_isValid(&sceneImg), "Scene GraphicsImage allocates cleanly");
@@ -95,8 +95,8 @@ i32 main()
 
     CompositeSurface_deinit(&cs);
     GraphicsBackingImage_destroy(&backing);
-    Graphics_destroy(g);
-    ImagePool_destroy(imgPool);
+    Graphics_destroy(&g);
+    ImagePool_destroy(&imgPool);
     Compositor_arenaShutdown();
 
     if (failures != 0)
